@@ -1,248 +1,127 @@
-// algorithms/keyword_ranker.js
-// Deterministic JavaScript topic detector, token/bigram frequency scorer,
-// stopword filter, and local lexicon matcher for ePublisher.
-// Uses strictly vendored offline ESM libraries from ../vendor/ (zero internet/API calls).
-
-import { TOPIC_LEXICON, DEFAULT_TOPIC } from "../vendor/publisher_lexicon/topic_keywords.js";
-import { removeStopwords, eng } from "../vendor/stopword/dist/stopword.esm.mjs";
 import nlp from "../vendor/compromise/builds/three/compromise-three.mjs";
+import { removeStopwords, eng } from "../vendor/stopword/dist/stopword.esm.mjs";
 
-const EXTRA_STOPWORDS = new Set([
-  "also", "can", "could", "get", "got", "just", "like", "make", "made",
-  "may", "might", "must", "need", "new", "one", "really", "see", "should",
-  "still", "take", "thing", "things", "use", "used", "using", "via",
-  "want", "way", "well", "will", "work", "works", "would"
-]);
+console.log("[Module Loaded] ePublisher algorithms/keyword_ranker.js | Functions: rankKeywords, extractTopPhrases");
 
-/**
- * Strips URLs, normalizes text, and removes stopwords deterministically using
- * the vendored `stopword` ESM library + local domain filler filters.
- */
-function tokenizeClean(text) {
-  const withoutUrls = String(text || "").replace(/https?:\/\/\S+/gi, " ");
-  const rawTokens = withoutUrls
-    .toLowerCase()
-    .replace(/[^a-z0-9+#\-.\s]/g, " ")
-    .split(/\s+/)
-    .map((t) => t.replace(/^[^a-z0-9#]+|[^a-z0-9+]+$/g, ""))
-    .filter(Boolean);
+const URL_REGEX = /https?:\/\/[^\s<>"')\]]+/gi;
+const HASHTAG_REGEX = /#[A-Za-z0-9_]+/g;
+const EMOJI_AND_SYMBOL_REGEX = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}]/gu;
 
-  const withoutEnglishStopwords = removeStopwords(rawTokens, eng);
-
-  return withoutEnglishStopwords.filter(
-    (tok) => tok.length >= 2 && !EXTRA_STOPWORDS.has(tok) && !/^\d+$/.test(tok)
-  );
-}
-
-/**
- * Extracts high-signal nouns, noun phrases, and topics locally via the
- * vendored `compromise` ESM library (100% offline).
- */
-function extractLocalNlpPhrases(text) {
-  const cleanText = String(text || "").replace(/https?:\/\/\S+/gi, " ").trim();
-  if (!cleanText) return [];
-
-  const doc = nlp(cleanText);
-  const rawTerms = [
-    ...doc.nouns().out("array"),
-    ...doc.topics().out("array"),
-  ];
-
-  const normalized = [];
-  const seen = new Set();
-
-  for (const item of rawTerms) {
-    const cleanedTokens = tokenizeClean(item);
-    if (cleanedTokens.length === 0 || cleanedTokens.length > 3) continue;
-    const phrase = cleanedTokens.join(" ");
-    if (phrase.length < 2 || seen.has(phrase)) continue;
-    seen.add(phrase);
-    normalized.push(phrase);
-  }
-
-  return normalized;
-}
-
-/**
- * Builds candidate 2-word phrases from consecutive clean tokens.
- */
-function extractBigrams(tokens) {
-  const bigrams = [];
-  for (let i = 0; i < tokens.length - 1; i += 1) {
-    const a = tokens[i];
-    const b = tokens[i + 1];
-    if (a && b && a.length >= 2 && b.length >= 2) {
-      bigrams.push(`${a} ${b}`);
-    }
-  }
-  return bigrams;
-}
-
-/**
- * Formats a keyword or topic phrase into a clean hashtag (#CamelOrLower).
- */
-function toHashtag(phrase) {
-  const parts = String(phrase || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-
-  if (parts.length === 0) return "";
-  if (parts.length === 1) return `#${parts[0]}`;
-
-  const camel =
-    parts[0] +
-    parts
-      .slice(1)
-      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-      .join("");
-  return `#${camel}`;
-}
-
-/**
- * Scores topics in TOPIC_LEXICON deterministically against text and tokens.
- */
-function detectTopic(lowerText, tokenSet, termFreq) {
-  let bestTopic = DEFAULT_TOPIC;
-  let bestScore = -1;
-
-  for (const [topicKey, entry] of Object.entries(TOPIC_LEXICON)) {
-    let score = 0;
-    const triggers = Array.isArray(entry.triggers) ? entry.triggers : [];
-    const audienceKeywords = Array.isArray(entry.keywords) ? entry.keywords : [];
-
-    for (const trig of triggers) {
-      const t = String(trig).toLowerCase().trim();
-      if (!t) continue;
-      if (t.includes(" ")) {
-        if (lowerText.includes(t)) score += 3.0;
-      } else if (tokenSet.has(t)) {
-        score += 2.0 + Math.min(termFreq.get(t) || 0, 3) * 0.5;
-      }
+function cleanCandidatePhrase(rawPhrase) {
+    if (typeof rawPhrase !== "string" && typeof rawPhrase !== "number") {
+        return "";
     }
 
-    for (const kw of audienceKeywords) {
-      const k = String(kw).toLowerCase().trim();
-      if (k && lowerText.includes(k)) {
-        score += 1.5;
-      }
-    }
+    let cleaned = String(rawPhrase)
+        .replace(URL_REGEX, " ")
+        .replace(HASHTAG_REGEX, " ")
+        .replace(EMOJI_AND_SYMBOL_REGEX, " ")
+        .replace(/[_#`~*<>[\]{}|\\]+/g, " ")
+        .replace(/[^\w\s-]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
 
-    if (score > bestScore) {
-      bestScore = score;
-      bestTopic = topicKey;
-    }
-  }
+    if (!cleaned) return "";
 
-  return {
-    topic: bestScore > 0 ? bestTopic : DEFAULT_TOPIC,
-    score: Math.max(0, bestScore),
-  };
-}
+    const words = cleaned
+        .split(/\s+/)
+        .map((w) => w.replace(/^-+|-+$/g, ""))
+        .filter((w) => w.length > 1 && !/^\d+$/.test(w));
 
-/**
- * Extracts topic, ranked audience keywords, and hashtags deterministically.
- *
- * @param {string} text
- * @param {Object} [options]
- * @param {number} [options.maxKeywords=6]
- * @param {number} [options.maxHashtags=3]
- */
-export function extractTopicAndKeywords(text, options = {}) {
-  const maxKeywords = Number.isFinite(options.maxKeywords) ? options.maxKeywords : 6;
-  const maxHashtags = Number.isFinite(options.maxHashtags) ? options.maxHashtags : 3;
+    if (words.length === 0) return "";
 
-  const lowerText = String(text || "").toLowerCase();
-  const tokens = tokenizeClean(text);
-  const bigrams = extractBigrams(tokens);
-  const nlpPhrases = extractLocalNlpPhrases(text);
-
-  const termFreq = new Map();
-  for (const tok of tokens) {
-    termFreq.set(tok, (termFreq.get(tok) || 0) + 1);
-  }
-
-  const bigramFreq = new Map();
-  for (const bg of bigrams) {
-    bigramFreq.set(bg, (bigramFreq.get(bg) || 0) + 1);
-  }
-
-  const tokenSet = new Set(tokens);
-  const { topic } = detectTopic(lowerText, tokenSet, termFreq);
-  const lexiconEntry = TOPIC_LEXICON[topic] || TOPIC_LEXICON[DEFAULT_TOPIC] || {};
-
-  const scoredCandidates = new Map();
-  const addScore = (term, pts) => {
-    const key = String(term || "").trim().toLowerCase();
-    if (!key || key.length < 2) return;
-    scoredCandidates.set(key, (scoredCandidates.get(key) || 0) + pts);
-  };
-
-  // 1. Score observed single tokens
-  for (const [tok, count] of termFreq.entries()) {
-    addScore(tok, 1.0 + Math.log2(count + 1) * 1.4);
-  }
-
-  // 2. Boost multi-word phrases (stronger signal for search/audience intent)
-  for (const [bg, count] of bigramFreq.entries()) {
-    addScore(bg, 2.2 + count * 1.2);
-  }
-
-  // 3. Boost local compromise NLP nouns & topic entities
-  for (const phrase of nlpPhrases) {
-    addScore(phrase, phrase.includes(" ") ? 2.6 : 1.8);
-  }
-
-  // 4. Boost local lexicon keywords matching the detected topic or input text
-  for (const kw of lexiconEntry.keywords || []) {
-    const cleanKw = String(kw).toLowerCase().trim();
-    if (!cleanKw) continue;
-    if (lowerText.includes(cleanKw)) {
-      addScore(cleanKw, 4.0);
-    } else {
-      addScore(cleanKw, 1.6);
-    }
-  }
-
-  const ranked = Array.from(scoredCandidates.entries())
-    .sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)
-    .map(([term]) => term);
-
-  // Deduplicate overlapping substring terms slightly so the top keywords stay diverse
-  const selectedKeywords = [];
-  for (const term of ranked) {
-    const isRedundant = selectedKeywords.some(
-      (existing) => existing.includes(term) || term.includes(existing)
+    const filtered = removeStopwords(words, eng).filter(
+        (w) => w.length > 1 && !/^\d+$/.test(w)
     );
-    if (!isRedundant) {
-      selectedKeywords.push(term);
+
+    if (filtered.length === 0) return "";
+
+    const phrase = filtered.join(" ").trim();
+    if (phrase.length < 3 || phrase.length > 64) {
+        return "";
     }
-    if (selectedKeywords.length >= maxKeywords) break;
-  }
 
-  // Assemble hashtags from lexicon defaults first, then top ranked keywords
-  const hashtagPool = [
-    ...(Array.isArray(lexiconEntry.hashtags) ? lexiconEntry.hashtags : []),
-    ...selectedKeywords.map(toHashtag),
-  ];
+    return phrase;
+}
 
-  const hashtags = [];
-  const seenTags = new Set();
-  for (const rawTag of hashtagPool) {
-    const tag = String(rawTag || "").trim();
-    if (!tag.startsWith("#") || tag.length < 2) continue;
-    const norm = tag.toLowerCase();
-    if (seenTags.has(norm)) continue;
-    seenTags.add(norm);
-    hashtags.push(tag);
-    if (hashtags.length >= maxHashtags) break;
-  }
+function countOccurrences(haystackLower, phraseLower) {
+    if (!haystackLower || !phraseLower) return 0;
+    const escaped = phraseLower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(`\\b${escaped}\\b`, "g");
+    const matches = haystackLower.match(regex);
+    return matches ? matches.length : 1;
+}
 
-  return {
-    topic,
-    keywords: selectedKeywords,
-    hashtags,
-  };
+/**
+ * Ranks clean noun and topic phrases from text using compromise and stopword.
+ * Never returns empty strings, comma-led junk, or raw tags.
+ *
+ * @param {string} rawText
+ * @param {Object} [options]
+ * @param {number} [options.limit=8]
+ * @returns {Array<{ phrase: string, score: number, source: string }>}
+ */
+export function rankKeywords(rawText, options = {}) {
+    const text = typeof rawText === "string" ? rawText : String(rawText ?? "");
+    const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : 8;
+
+    const cleanInput = text
+        .replace(URL_REGEX, " ")
+        .replace(EMOJI_AND_SYMBOL_REGEX, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+    if (!cleanInput) {
+        return [];
+    }
+
+    const doc = nlp(cleanInput);
+    const topics = Array.isArray(doc.topics().out("array")) ? doc.topics().out("array") : [];
+    const nouns = Array.isArray(doc.nouns().out("array")) ? doc.nouns().out("array") : [];
+
+    const lowerText = cleanInput.toLowerCase();
+    const scoredMap = new Map();
+
+    const addEntries = (items, baseWeight, sourceLabel) => {
+        items.forEach((rawItem, idx) => {
+            const phrase = cleanCandidatePhrase(rawItem);
+            if (!phrase) return;
+
+            const freq = countOccurrences(lowerText, phrase);
+            const wordCount = phrase.split(/\s+/).length;
+            const multiWordBonus = wordCount >= 2 ? 1.25 : 0.85;
+            const positionBonus = Math.max(0, 1.5 - idx * 0.1);
+            const score = Number(((baseWeight + freq * 1.4 + positionBonus) * multiWordBonus).toFixed(3));
+
+            const existing = scoredMap.get(phrase);
+            if (!existing || score > existing.score) {
+                scoredMap.set(phrase, {
+                    phrase,
+                    score,
+                    source: sourceLabel
+                });
+            }
+        });
+    };
+
+    addEntries(topics, 3.0, "topic");
+    addEntries(nouns, 2.0, "noun");
+
+    return Array.from(scoredMap.values())
+        .sort((a, b) => b.score - a.score || a.phrase.localeCompare(b.phrase))
+        .slice(0, limit);
+}
+
+/**
+ * Convenience helper returning just the ranked phrase strings.
+ *
+ * @param {string} rawText
+ * @param {Object} [options]
+ * @returns {string[]}
+ */
+export function extractTopPhrases(rawText, options = {}) {
+    return rankKeywords(rawText, options)
+        .map((entry) => entry.phrase)
+        .filter(Boolean);
 }

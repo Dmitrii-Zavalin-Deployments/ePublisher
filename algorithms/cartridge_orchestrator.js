@@ -1,264 +1,169 @@
-// algorithms/cartridge_orchestrator.js
-// Main entry point for the ePublisher algorithm cartridge.
-//
-// Pipeline:
-// 1. Record input via input_recorder.js & separate trailing/embedded product URLs from body text.
-// 2. Run deterministic JS topic detection, keyword ranking, and audience hashtag selection
-//    via ./keyword_ranker.js (zero API calls).
-// 3. Condense long source text into 1-2 short, scannable phrases (using deterministic JS
-//    extraction plus Qwen2-0.5B via runtime.askQwen where helpful).
-// 4. Assemble via ./post_composer.js + ../vendor/publisher_lexicon/post_templates.js,
-//    enforce character/link budget, run a light natural phrasing pass with Qwen2-0.5B,
-//    and verify the final post deterministically in JS.
+import { extractLinks, buildPlainTextDraft, sanitizePlainTextPost } from "./post_composer.js";
 
-import { recordInput } from "../input_recorder.js";
-import { extractTopicAndKeywords } from "./keyword_ranker.js";
-import {
-  assembleDraftPost,
-  polishAndEnforcePost,
-  extractUrlFromText,
-  stripUrlFromText,
-} from "./post_composer.js";
-import { pickPostTemplate } from "../vendor/publisher_lexicon/post_templates.js";
+console.log("[Module Loaded] ePublisher algorithms/cartridge_orchestrator.js | Functions: runCartridge");
 
 export const cartridgeMeta = {
-  id: "epublisher_social_cartridge",
-  name: "ePublisher Catchy Post & Link Cartridge",
-  version: "0.1.0",
-  description:
-    "Turns long text into a short, scannable social/forum post with audience keywords, hashtags, and end link using JS + light Qwen2-0.5B.",
+    id: "epublisher_plain_text_cartridge",
+    name: "ePublisher Plain-Text & Link Cartridge v0.2.0",
+    version: "0.2.0"
 };
 
-/**
- * Splits long text into clean sentences deterministically in JS.
- */
-function splitIntoSentences(text) {
-  return String(text || "")
-    .replace(/\s+/g, " ")
-    .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
+function safeJsonParse(rawText) {
+    if (!rawText || typeof rawText !== "string") return null;
+    const trimmed = rawText.trim();
+    const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const candidate = fencedMatch ? fencedMatch[1].trim() : trimmed;
+    const objMatch = candidate.match(/\{[\s\S]*\}/);
+    const jsonStr = objMatch ? objMatch[0] : candidate;
 
-/**
- * Deterministic JS fallback compression into 1-2 short phrases when Qwen is
- * unavailable or returns empty/overlong output.
- */
-function compressPhrasesDeterministic(bodyText, keywords = []) {
-  const sentences = splitIntoSentences(bodyText);
-  if (sentences.length === 0) {
-    return [bodyText.trim()].filter(Boolean);
-  }
-
-  const kwLower = keywords.map((k) => String(k).toLowerCase());
-  const scored = sentences.map((sentence, idx) => {
-    const lower = sentence.toLowerCase();
-    let score = idx === 0 ? 2.0 : 0.5;
-    for (const kw of kwLower) {
-      if (kw && lower.includes(kw)) score += 1.5;
+    try {
+        const parsed = JSON.parse(jsonStr);
+        return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (_err) {
+        return null;
     }
-    const len = sentence.length;
-    if (len >= 25 && len <= 140) score += 1.0;
-    if (len > 220) score -= 1.0;
-    return { sentence, score, idx };
-  });
+}
 
-  scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
-  const picked = scored
-    .slice(0, 2)
-    .sort((a, b) => a.idx - b.idx)
-    .map((item) => item.sentence.replace(/[.!?]+$/, "").trim());
+function normalizeSemantics(parsed, links) {
+    const p = parsed && typeof parsed === "object" ? parsed : {};
+    return {
+        itemType: typeof p.itemType === "string" && p.itemType.trim() ? p.itemType.trim() : "general",
+        audience: typeof p.audience === "string" && p.audience.trim() ? p.audience.trim() : "general readers",
+        coreTakeaway: typeof p.coreTakeaway === "string" && p.coreTakeaway.trim() ? p.coreTakeaway.trim() : "",
+        hasRelevantLink: typeof p.hasRelevantLink === "boolean" ? p.hasRelevantLink : links.length > 0
+    };
+}
 
-  return picked.length > 0 ? picked : [sentences[0].trim()];
+function isPoorPolishCandidate(polishedBody, fallbackBody) {
+    if (!polishedBody) return true;
+    if (polishedBody.length < Math.min(20, fallbackBody.length * 0.4)) return true;
+    if (polishedBody.length > Math.max(420, fallbackBody.length * 2.2)) return true;
+    if (/^(?:here is|here's|sure,|certainly,|i have|i've|as an ai|this post)/i.test(polishedBody)) return true;
+    return false;
 }
 
 /**
- * Step 3: Compresses long text into 1-2 short, scannable phrases using
- * Qwen2-0.5B via askQwen when available, with deterministic JS fallback.
+ * Stage 2A: Use Qwen2-0.5B to identify semantic details that regex/NLP alone cannot determine.
  */
-async function compressToScannablePhrases({ bodyText, topic, keywords, askQwen, log }) {
-  const fallbackPhrases = compressPhrasesDeterministic(bodyText, keywords);
-
-  if (typeof askQwen !== "function") {
-    return fallbackPhrases;
-  }
-
-  const clippedSource = bodyText.slice(0, 1800);
-  const prompt = [
-    `Topic: ${topic}`,
-    `Key terms: ${keywords.slice(0, 5).join(", ") || "none"}`,
-    "Task: Distill the core idea of the source text below into 1 or 2 short, punchy phrases (max 120 chars total) that make a busy reader stop, scan quickly, and want to click the link.",
-    "Preserve the exact meaning. Do not use hashtags or quotes around the whole output.",
-    "",
-    `Source text:\n${clippedSource}`,
-  ].join("\n");
-
-  try {
-    const raw = await askQwen(prompt, {
-      stepName: "compress_hook_phrases",
-      systemPrompt:
-        "You write concise, scannable 1-2 phrase hooks for social/forum posts. Keep it brief, clear, and faithful to the source.",
-      temperature: 0.2,
-      maxTokens: 96,
-    });
-
-    const cleaned = String(raw || "")
-      .replace(/^["']+|["']+$/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
-
-    if (!cleaned || cleaned.length > 220) {
-      log(`[${cartridgeMeta.name}] Hook compression fallback to deterministic JS.`);
-      return fallbackPhrases;
+async function inspectSemanticsWithQwen(rawText, links, preDraft, askQwen, tuners, log) {
+    const fallbackSemantics = normalizeSemantics(null, links);
+    if (typeof askQwen !== "function") {
+        return fallbackSemantics;
     }
 
-    const lines = cleaned
-      .split(/\n+/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    return lines.length > 0 ? lines.slice(0, 2) : [cleaned];
-  } catch (err) {
-    log(`[${cartridgeMeta.name}] Hook compression warning (${err.message}); using JS fallback.`);
-    return fallbackPhrases;
-  }
+    const prompt = [
+        "Analyze the source text and return ONLY a single compact JSON object with these keys:",
+        '{"itemType":"book|tool|article|listing|update|other","audience":"short audience label","coreTakeaway":"one short plain sentence","hasRelevantLink":boolean}',
+        `Detected links count: ${links.length}`,
+        `Pre-draft summary: ${preDraft.plainDraft}`,
+        `Source text:\n${rawText.slice(0, 1200)}`
+    ].join("\n\n");
+
+    try {
+        const rawReply = await askQwen(prompt, {
+            temperature: tuners?.allowLogicModuleOverrides === false ? (tuners?.defaultTemperature ?? 0.0) : 0.0,
+            maxTokens: 160
+        });
+        const parsed = safeJsonParse(rawReply);
+        const normalized = normalizeSemantics(parsed, links);
+        log?.(`🧠 [Stage 2A] Semantics -> type=${normalized.itemType}, audience=${normalized.audience}, hasLink=${normalized.hasRelevantLink}`);
+        return normalized;
+    } catch (err) {
+        log?.(`⚠️ [Stage 2A] Semantic inspection skipped (${err.message}). Using deterministic defaults.`);
+        return fallbackSemantics;
+    }
 }
 
 /**
- * Step 4b: Light natural polish pass with Qwen2-0.5B while keeping
- * keywords, hashtags, link, and character budget intact via post_composer.js.
+ * Stage 2B: Ask Qwen2-0.5B to lightly smooth the ALREADY-BUILT plain-text draft for natural phrasing.
+ * Never invents links or adds formatting symbols/lists/hashtags.
  */
-async function polishPostWithQwen({ draftPost, productUrl, keywords, hashtags, maxChars, askQwen, log }) {
-  if (typeof askQwen !== "function") {
-    return polishAndEnforcePost({
-      draftPost,
-      polishedCandidate: draftPost,
-      productUrl,
-      keywords,
-      hashtags,
-      maxChars,
-    });
-  }
+async function polishDraftWithQwen(preDraft, semantics, askQwen, tuners, log) {
+    if (typeof askQwen !== "function" || !preDraft.plainDraft) {
+        return preDraft.draft;
+    }
 
-  const prompt = [
-    `Polish this short social/forum post so it reads naturally and catches attention on a quick scan, while keeping the core idea, hashtags, and exact link at the end.`,
-    `Keep total length under ${maxChars} characters.`,
-    productUrl ? `Required link at end: ${productUrl}` : "No link provided.",
-    `Target hashtags: ${hashtags.join(" ") || "none"}`,
-    "",
-    `Draft post:\n${draftPost}`,
-  ].join("\n");
+    const prompt = [
+        "Rewrite the draft below into natural, clear, human-sounding plain text.",
+        "Rules:",
+        "- Keep the meaning accurate to the draft.",
+        "- Output PLAIN TEXT ONLY: no emojis, no symbols, no bullet lists, no numbered lists, no hashtags, no quotes, no commentary.",
+        "- Do NOT add or invent URLs.",
+        `Context: type=${semantics.itemType}, audience=${semantics.audience}.`,
+        `Draft:\n${preDraft.plainDraft}`
+    ].join("\n");
 
-  try {
-    const candidate = await askQwen(prompt, {
-      stepName: "polish_post_copy",
-      systemPrompt:
-        "Polish short social/forum posts to sound natural, crisp, and clickable without fluff or invented facts.",
-      temperature: 0.25,
-      maxTokens: 140,
-    });
+    try {
+        const polishedRaw = await askQwen(prompt, {
+            temperature: tuners?.allowLogicModuleOverrides === false ? (tuners?.defaultTemperature ?? 0.0) : 0.15,
+            maxTokens: Math.min(tuners?.maxSubroutineTokens ?? 256, 220)
+        });
 
-    return polishAndEnforcePost({
-      draftPost,
-      polishedCandidate: candidate,
-      productUrl,
-      keywords,
-      hashtags,
-      maxChars,
-    });
-  } catch (err) {
-    log(`[${cartridgeMeta.name}] Polish pass warning (${err.message}); keeping deterministic draft.`);
-    return polishAndEnforcePost({
-      draftPost,
-      polishedCandidate: draftPost,
-      productUrl,
-      keywords,
-      hashtags,
-      maxChars,
-    });
-  }
+        const sanitizedBody = sanitizePlainTextPost(polishedRaw, {
+            links: [],
+            fallbackText: preDraft.plainDraft
+        });
+
+        if (isPoorPolishCandidate(sanitizedBody, preDraft.plainDraft)) {
+            log?.("🛡️ [Stage 3] Polish rejected by guardrail; keeping deterministic pre-Qwen draft.");
+            return preDraft.draft;
+        }
+
+        const finalOutput = sanitizePlainTextPost(sanitizedBody, {
+            links: preDraft.links,
+            fallbackText: preDraft.draft
+        });
+
+        log?.("✨ [Stage 3] Natural phrasing applied with link & plain-text guardrails.");
+        return finalOutput;
+    } catch (err) {
+        log?.(`⚠️ [Stage 3] Polish error (${err.message}); falling back to deterministic pre-Qwen draft.`);
+        return preDraft.draft;
+    }
 }
 
 /**
- * Executes the ePublisher workflow for a user query / source text.
+ * Executes the 3-stage ePublisher pipeline:
+ * 1. Regex link extraction ([] if none) + pre-Qwen deterministic plain-text draft.
+ * 2. Qwen semantic inspection + natural phrasing polish on the existing draft.
+ * 3. Guardrail check preserving exact URLs, stripping formatting/meta-talk, with fallback.
  *
- * @param {string} rawQuery
- * @param {Object} runtime
- * @param {Function} [runtime.askQwen]
- * @param {Function} [runtime.log]
- * @param {Object} [runtime.tuners]
- * @returns {Promise<string>} Final ready-to-copy post string
+ * @param {string} rawInput
+ * @param {Object} [context]
+ * @returns {Promise<string>}
  */
-export async function runCartridge(rawQuery, runtime = {}) {
-  const log = typeof runtime.log === "function" ? runtime.log : () => {};
-  const askQwen = runtime.askQwen;
-  const maxChars =
-    runtime.tuners && Number.isFinite(Number(runtime.tuners.maxPostChars))
-      ? Number(runtime.tuners.maxPostChars)
-      : 280;
+export async function runCartridge(rawInput, context = {}) {
+    const sourceText = typeof rawInput === "string" ? rawInput.trim() : String(rawInput ?? "").trim();
+    const log = typeof context.log === "function" ? context.log : null;
+    const askQwen = typeof context.askQwen === "function" ? context.askQwen : null;
+    const tuners = context.tuners && typeof context.tuners === "object" ? context.tuners : {};
 
-  // 1. Input recording & link/body separation
-  const recorded = recordInput(rawQuery, { cartridge: cartridgeMeta.id });
-  const productUrl = extractUrlFromText(recorded);
-  const bodyText = stripUrlFromText(recorded, productUrl) || recorded;
+    if (!sourceText) {
+        return "";
+    }
 
-  log(
-    `[${cartridgeMeta.name}] Recorded input (${recorded.length} chars), link=${
-      productUrl ? "found" : "none"
-    }.`
-  );
+    // Stage 1: Regex link extraction ([] when none) + deterministic pre-Qwen plain-text draft
+    const links = extractLinks(sourceText);
+    log?.(`🔗 [Stage 1] Regex extracted ${links.length} link(s).`);
 
-  if (!bodyText.trim()) {
-    return productUrl
-      ? `Check this out: ${productUrl}`
-      : "Paste your text or product details to generate a short scannable post.";
-  }
+    const preDraft = buildPlainTextDraft(sourceText, { links });
+    log?.(`📝 [Stage 1] Built pre-Qwen plain-text draft (${preDraft.draft.length} chars).`);
 
-  // 2. Deterministic keyword/topic scoring & audience tag selection
-  const analysis = extractTopicAndKeywords(bodyText, {
-    maxKeywords: 6,
-    maxHashtags: 3,
-  });
-  log(
-    `[Keyword Ranker] topic="${analysis.topic}", keywords=[${analysis.keywords.join(
-      ", "
-    )}], tags=[${analysis.hashtags.join(" ")}]`
-  );
+    // Stage 2: Qwen identifies semantic context and lightly smooths the pre-built draft
+    const semantics = await inspectSemanticsWithQwen(sourceText, links, preDraft, askQwen, tuners, log);
+    const polishedOrFallback = await polishDraftWithQwen(
+        { ...preDraft, semantics },
+        semantics,
+        askQwen,
+        tuners,
+        log
+    );
 
-  // 3. Compression of long text into 1-2 short, scannable phrases
-  const hookPhrases = await compressToScannablePhrases({
-    bodyText,
-    topic: analysis.topic,
-    keywords: analysis.keywords,
-    askQwen,
-    log,
-  });
+    // Stage 3: Final strict guardrail check (exact URLs preserved, plain text only, fallback safe)
+    const guardedOutput = sanitizePlainTextPost(polishedOrFallback, {
+        links,
+        fallbackText: preDraft.draft
+    });
 
-  // 4a. Template assembly + character budget enforcement
-  const template = pickPostTemplate({
-    topic: analysis.topic,
-    hasLink: Boolean(productUrl),
-  });
-
-  const draftPost = assembleDraftPost({
-    template,
-    hookPhrases,
-    keywords: analysis.keywords,
-    hashtags: analysis.hashtags,
-    productUrl,
-    maxChars,
-  });
-
-  // 4b. Light natural polish pass + final JS budget/link guard
-  const finalPost = await polishPostWithQwen({
-    draftPost,
-    productUrl,
-    keywords: analysis.keywords,
-    hashtags: analysis.hashtags,
-    maxChars,
-    askQwen,
-    log,
-  });
-
-  log(`[${cartridgeMeta.name}] Final post ready (${finalPost.length}/${maxChars} chars).`);
-  return finalPost;
+    return guardedOutput || preDraft.draft;
 }

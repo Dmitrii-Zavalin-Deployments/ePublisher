@@ -1,179 +1,236 @@
-// algorithms/post_composer.js
-// Deterministic JavaScript formatter and character/link budget guard for ePublisher.
-// Builds scannable 1-2 phrase posts, attaches audience hashtags, keeps the product
-// link cleanly at the end, and validates any Qwen2-0.5B polish pass against strict rules.
+import nlp from "../vendor/compromise/builds/three/compromise-three.mjs";
+import { removeStopwords, eng } from "../vendor/stopword/dist/stopword.esm.mjs";
 
-const URL_REGEX = /https?:\/\/[^\s<>()]+/gi;
+console.log("[Module Loaded] ePublisher algorithms/post_composer.js | Functions: extractLinks, buildPlainTextDraft, sanitizePlainTextPost");
 
-/**
- * Extracts the last (or primary) HTTP/HTTPS product URL from user input.
- */
-export function extractUrlFromText(text) {
-  const matches = String(text || "").match(URL_REGEX);
-  if (!matches || matches.length === 0) return "";
-  const rawUrl = matches[matches.length - 1];
-  return rawUrl.replace(/[),.;!?]+$/, "");
+const URL_REGEX = /https?:\/\/[^\s<>"')\]]+/gi;
+const BRACKET_PLACEHOLDER_REGEX = /\[[^\]]*(?:link|url|amazon|ebay|kdp|store|buy|here)[^\]]*\]/gi;
+const HASHTAG_TOKEN_REGEX = /(?:^|\s)#[A-Za-z0-9_]+/g;
+const LIST_PREFIX_REGEX = /^(?:\s*(?:[-*•▪▸►◦]|\d+[.)])\s+)/;
+const EMOJI_AND_DECOR_REGEX = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}]/gu;
+
+function cleanTrailingUrlPunctuation(rawUrl) {
+    let url = String(rawUrl ?? "").trim();
+    while (url && /[.,!?;:]+$/.test(url)) {
+        const candidate = url.slice(0, -1);
+        const openParens = (candidate.match(/\(/g) || []).length;
+        const closeParens = (candidate.match(/\)/g) || []).length;
+        if (url.endsWith(")") && closeParens > openParens) {
+            url = candidate;
+        } else if (!url.endsWith(")")) {
+            url = candidate;
+        } else {
+            break;
+        }
+    }
+    return url;
 }
 
 /**
- * Removes the extracted product URL from the body text so it isn't duplicated
- * during keyword extraction or phrase compression.
+ * Extracts unique HTTP/HTTPS URLs from raw text via regex.
+ * Returns [] when no links are present.
+ * @param {string} rawText
+ * @returns {string[]}
  */
-export function stripUrlFromText(text, urlToStrip = "") {
-  let cleaned = String(text || "");
-  if (urlToStrip) {
-    cleaned = cleaned.split(urlToStrip).join(" ");
-  }
-  cleaned = cleaned.replace(URL_REGEX, " ");
-  return cleaned.replace(/\s+/g, " ").trim();
+export function extractLinks(rawText) {
+    const text = typeof rawText === "string" ? rawText : String(rawText ?? "");
+    const matches = text.match(URL_REGEX) || [];
+    const seen = new Set();
+    const links = [];
+
+    for (const match of matches) {
+        const cleaned = cleanTrailingUrlPunctuation(match);
+        if (!cleaned) continue;
+        try {
+            const parsed = new URL(cleaned);
+            if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+                const normalizedUrl = parsed.toString();
+                if (!seen.has(normalizedUrl)) {
+                    seen.add(normalizedUrl);
+                    links.push(normalizedUrl);
+                }
+            }
+        } catch (_err) {
+            // Ignore malformed URL candidates
+        }
+    }
+
+    return links;
+}
+
+function stripUrlsFromText(text, links = []) {
+    let result = String(text ?? "").replace(URL_REGEX, " ");
+    for (const url of links) {
+        if (url && result.includes(url)) {
+            result = result.split(url).join(" ");
+        }
+    }
+    return result;
+}
+
+function normalizeSentence(sentence) {
+    let s = String(sentence ?? "")
+        .replace(BRACKET_PLACEHOLDER_REGEX, " ")
+        .replace(HASHTAG_TOKEN_REGEX, " ")
+        .replace(EMOJI_AND_DECOR_REGEX, " ")
+        .replace(/[`*_~|]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+    s = s.replace(/^["'“”‘’]+|["'“”‘’]+$/g, "").trim();
+    if (!s) return "";
+
+    if (!/[.!?]$/.test(s)) {
+        s += ".";
+    }
+    return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function extractSalientPhrases(proseText) {
+    const doc = nlp(proseText);
+    const nounPhrases = doc.nouns().out("array") || [];
+    const topics = doc.topics().out("array") || [];
+
+    const candidates = [...topics, ...nounPhrases]
+        .map((item) => {
+            const tokens = String(item ?? "")
+                .toLowerCase()
+                .replace(/[^a-z0-9\s-]/g, " ")
+                .trim()
+                .split(/\s+/)
+                .filter(Boolean);
+            const filtered = removeStopwords(tokens, eng).filter(
+                (tok) => tok.length > 1 && !/^\d+$/.test(tok)
+            );
+            return filtered.join(" ").trim();
+        })
+        .filter((phrase) => phrase.length >= 3);
+
+    const unique = [];
+    const seen = new Set();
+    for (const phrase of candidates) {
+        const key = phrase.toLowerCase();
+        if (!seen.has(key)) {
+            seen.add(key);
+            unique.push(phrase);
+        }
+        if (unique.length >= 6) break;
+    }
+    return unique;
+}
+
+function splitCleanSentences(proseText) {
+    const doc = nlp(proseText);
+    const rawSentences = doc.sentences().out("array");
+    const list = Array.isArray(rawSentences) && rawSentences.length > 0
+        ? rawSentences
+        : proseText.split(/(?<=[.!?])\s+/);
+
+    return list
+        .map(normalizeSentence)
+        .filter((s) => s.length >= 8);
 }
 
 /**
- * Normalizes 1-2 hook phrases into crisp, scannable copy.
+ * Builds a complete plain-text draft BEFORE Qwen runs.
+ * Strips raw URLs from prose, avoids lists/emojis/hashtags/placeholders,
+ * and appends extracted links cleanly at the end when present.
+ * @param {string} rawInput
+ * @param {Object} [options]
+ * @returns {{ draft: string, plainDraft: string, links: string[], keywords: string[], semantics: Object }}
  */
-function formatHookBlock(hookPhrases = []) {
-  const cleaned = (Array.isArray(hookPhrases) ? hookPhrases : [hookPhrases])
-    .map((p) => String(p || "").replace(/\s+/g, " ").trim())
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((phrase) => (/[.!?]$/.test(phrase) ? phrase : `${phrase}.`));
+export function buildPlainTextDraft(rawInput, options = {}) {
+    const source = typeof rawInput === "string" ? rawInput : String(rawInput ?? "");
+    const links = Array.isArray(options.links) ? options.links : extractLinks(source);
+    const semantics = options.semantics && typeof options.semantics === "object" ? options.semantics : {};
 
-  return cleaned.join(" ");
+    const proseWithoutUrls = stripUrlsFromText(source, links)
+        .replace(BRACKET_PLACEHOLDER_REGEX, " ")
+        .replace(HASHTAG_TOKEN_REGEX, " ")
+        .replace(EMOJI_AND_DECOR_REGEX, " ");
+
+    const keywords = extractSalientPhrases(proseWithoutUrls);
+    const sentences = splitCleanSentences(proseWithoutUrls);
+
+    let bodySentences = sentences.slice(0, 3);
+    if (bodySentences.length === 0) {
+        if (keywords.length > 0) {
+            bodySentences = [normalizeSentence(`Sharing notes on ${keywords.slice(0, 3).join(", ")}`)];
+        } else {
+            bodySentences = [normalizeSentence(proseWithoutUrls)];
+        }
+    }
+
+    const plainDraft = bodySentences.filter(Boolean).join(" ").trim();
+    const draft = links.length > 0
+        ? `${plainDraft}\n\n${links.join("\n")}`
+        : plainDraft;
+
+    return {
+        draft: sanitizePlainTextPost(draft, { links, fallbackText: draft }),
+        plainDraft,
+        links,
+        keywords,
+        semantics
+    };
+}
+
+function isMetaCommentaryLine(line) {
+    const trimmed = String(line ?? "").trim();
+    if (!trimmed) return false;
+    return /^(?:here is|here's|polished version|revised version|improved version|this post|note:|summary:|output:)/i.test(trimmed);
 }
 
 /**
- * Truncates hook copy cleanly on a word boundary so hashtags and the product link
- * always fit within `maxChars`.
+ * Enforces plain-text output (no emojis, lists, hashtags, bracket placeholders,
+ * or meta-commentary) while preserving exact extracted links at the end if any.
+ * @param {string} candidateText
+ * @param {Object} [options]
+ * @param {string[]} [options.links]
+ * @param {string} [options.fallbackText]
+ * @returns {string}
  */
-function trimToFitBudget(text, allowedChars) {
-  const clean = String(text || "").replace(/\s+/g, " ").trim();
-  if (allowedChars <= 0) return "";
-  if (clean.length <= allowedChars) return clean;
-  if (allowedChars <= 3) return clean.slice(0, allowedChars);
+export function sanitizePlainTextPost(candidateText, options = {}) {
+    const links = Array.isArray(options.links) ? options.links : extractLinks(options.fallbackText || candidateText);
+    const fallback = typeof options.fallbackText === "string" ? options.fallbackText : "";
 
-  const slice = clean.slice(0, allowedChars - 1);
-  const lastSpace = slice.lastIndexOf(" ");
-  const cut = lastSpace > Math.floor(allowedChars * 0.55) ? slice.slice(0, lastSpace) : slice;
-  return `${cut.replace(/[,:;.\-\s]+$/, "")}…`;
-}
+    let raw = String(candidateText ?? "").trim();
+    if (!raw && fallback) {
+        raw = fallback.trim();
+    }
 
-/**
- * Enforces exact character ceiling while preserving hashtags and the end product URL.
- */
-function enforceCharacterAndLinkBudget({ hookText, hashtags = [], productUrl = "", maxChars = 280 }) {
-  const limit = Number.isFinite(Number(maxChars)) && Number(maxChars) >= 60 ? Number(maxChars) : 280;
-  const cleanUrl = String(productUrl || "").trim();
-  const cleanTags = Array.from(
-    new Set(
-      (Array.isArray(hashtags) ? hashtags : [])
-        .map((t) => String(t || "").trim())
-        .filter((t) => t.startsWith("#") && t.length > 1)
-    )
-  );
+    // Strip any URLs first so we can re-anchor verified links cleanly at the bottom
+    raw = stripUrlsFromText(raw, links);
+    raw = raw.replace(BRACKET_PLACEHOLDER_REGEX, " ");
+    raw = raw.replace(HASHTAG_TOKEN_REGEX, " ");
+    raw = raw.replace(EMOJI_AND_DECOR_REGEX, " ");
 
-  // Reserve space for trailing URL first (always preserved)
-  const urlSuffix = cleanUrl ? `\n${cleanUrl}` : "";
-  const remainingAfterUrl = limit - urlSuffix.length;
+    const lines = raw
+        .split(/\r?\n/)
+        .map((line) => line.replace(LIST_PREFIX_REGEX, "").trim())
+        .map((line) => line.replace(/^[#>*`~-]+|[#>*`~-]+$/g, "").trim())
+        .filter((line) => line && !isMetaCommentaryLine(line));
 
-  // Fit as many high-priority hashtags as fit comfortably alongside the hook
-  let chosenTags = [...cleanTags];
-  let tagsSuffix = chosenTags.length > 0 ? `\n${chosenTags.join(" ")}` : "";
+    let cleanedBody = lines.join(" ").replace(/\s+/g, " ").trim();
+    cleanedBody = cleanedBody.replace(/^["'“”‘’]+|["'“”‘’]+$/g, "").trim();
 
-  while (chosenTags.length > 0 && remainingAfterUrl - tagsSuffix.length < 45) {
-    chosenTags.pop();
-    tagsSuffix = chosenTags.length > 0 ? `\n${chosenTags.join(" ")}` : "";
-  }
+    if (!cleanedBody && fallback) {
+        const fallbackBody = stripUrlsFromText(fallback, links)
+            .replace(BRACKET_PLACEHOLDER_REGEX, " ")
+            .replace(HASHTAG_TOKEN_REGEX, " ")
+            .replace(EMOJI_AND_DECOR_REGEX, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+        cleanedBody = fallbackBody;
+    }
 
-  const hookBudget = Math.max(20, remainingAfterUrl - tagsSuffix.length);
-  const fittedHook = trimToFitBudget(hookText, hookBudget);
+    if (cleanedBody && !/[.!?]$/.test(cleanedBody)) {
+        cleanedBody += ".";
+    }
 
-  return `${fittedHook}${tagsSuffix}${urlSuffix}`.trim();
-}
+    if (links.length > 0) {
+        return cleanedBody ? `${cleanedBody}\n\n${links.join("\n")}` : links.join("\n");
+    }
 
-/**
- * Assembles the initial deterministic draft post from template + hook phrases +
- * audience keywords/hashtags + trailing product URL.
- */
-export function assembleDraftPost({
-  template,
-  hookPhrases = [],
-  keywords = [],
-  hashtags = [],
-  productUrl = "",
-  maxChars = 280,
-}) {
-  const hookBlock = formatHookBlock(hookPhrases);
-  const leadKeyword = Array.isArray(keywords) && keywords.length > 0 ? keywords[0] : "";
-
-  let rawComposed = hookBlock;
-  if (template && typeof template.format === "function") {
-    rawComposed = template.format({
-      hook: hookBlock,
-      keyword: leadKeyword,
-      hasLink: Boolean(productUrl),
-    });
-  } else if (template && typeof template.pattern === "string") {
-    rawComposed = template.pattern
-      .replace(/\{hook\}/g, hookBlock)
-      .replace(/\{keyword\}/g, leadKeyword)
-      .replace(/\s+/g, " ")
-      .trim();
-  }
-
-  return enforceCharacterAndLinkBudget({
-    hookText: rawComposed || hookBlock,
-    hashtags,
-    productUrl,
-    maxChars,
-  });
-}
-
-/**
- * Validates Qwen2-0.5B's polished candidate against strict ePublisher invariants:
- * - No meta-commentary or hallucinated URLs
- * - Preserves required hashtags and exact product URL at the end
- * - Respects maxChars ceiling
- */
-export function polishAndEnforcePost({
-  draftPost,
-  polishedCandidate,
-  productUrl = "",
-  hashtags = [],
-  maxChars = 280,
-}) {
-  const fallback = String(draftPost || "").trim();
-  let candidate = String(polishedCandidate || "").trim();
-
-  if (!candidate) {
-    return fallback;
-  }
-
-  // Strip common LLM wrapper prefixes/quotes
-  candidate = candidate
-    .replace(/^(here('s| is) (the |your )?(polished )?(post|tweet)\s*:\s*)/i, "")
-    .replace(/^["'`]+|["'`]+$/g, "")
-    .trim();
-
-  // Reject candidates that contain obvious LLM refusal/meta chatter
-  if (/^(sure|certainly|i can|below is|note:)/i.test(candidate)) {
-    return fallback;
-  }
-
-  // Strip any URLs or hashtags from candidate body so we re-attach exact verified ones cleanly
-  const candidateBodyOnly = candidate
-    .replace(URL_REGEX, " ")
-    .replace(/#[a-z0-9_]+/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  if (candidateBodyOnly.length < 15) {
-    return fallback;
-  }
-
-  return enforceCharacterAndLinkBudget({
-    hookText: candidateBodyOnly,
-    hashtags,
-    productUrl,
-    maxChars,
-  });
+    return cleanedBody;
 }
