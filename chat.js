@@ -4,7 +4,7 @@ import { recordInput } from "./input_recorder.js";
 import { createSubroutineRunner } from "./subroutine_runner.js";
 import { runCartridge, cartridgeMeta } from "./algorithms/cartridge_orchestrator.js";
 
-console.log("[Module Loaded] chat.js | Functions: sendChatMessage, handleChatKeydown, downloadChatAsTxt, getCurrentTuners");
+console.log("[Module Loaded] ePublisher chat.js | Functions: sendChatMessage, handleChatKeydown, downloadChatAsTxt, getCurrentTuners");
 
 let isExecuting = false;
 let subroutineRunner = null;
@@ -46,53 +46,84 @@ export function handleChatKeydown(event) {
     }
 }
 
-export async function sendChatMessage() {
-    if (isExecuting) return;
+async function copyPostToClipboard(text, buttonEl) {
+    const cleanText = String(text ?? "");
+    if (!cleanText) return;
 
+    let copied = false;
+    try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+            await navigator.clipboard.writeText(cleanText);
+            copied = true;
+        }
+    } catch (_err) {
+        copied = false;
+    }
+
+    if (!copied) {
+        try {
+            const ta = document.createElement("textarea");
+            ta.value = cleanText;
+            ta.setAttribute("readonly", "");
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            copied = document.execCommand("copy");
+            document.body.removeChild(ta);
+        } catch (_err2) {
+            copied = false;
+        }
+    }
+
+    if (buttonEl) {
+        const originalLabel = buttonEl.dataset.defaultLabel || "Copy Post";
+        buttonEl.textContent = copied ? "Copied!" : "Copy failed";
+        setTimeout(() => {
+            buttonEl.textContent = originalLabel;
+        }, 1600);
+    }
+    logTerm(copied ? "📋 Copied composed post to clipboard." : "⚠️ Clipboard copy fallback failed.");
+}
+
+async function executePublisherRun({ sourceQuery, targetReplyDiv, isRegenerate = false }) {
     const inputField = document.getElementById("chat-input");
     const sendBtn = document.getElementById("send-btn");
     const history = document.getElementById("chat-history");
 
-    if (!inputField || !history) return;
-
-    const rawQuery = inputField.value;
-    const trimmedQuery = rawQuery.trim();
-    if (!trimmedQuery) return;
-
     let engine = getEngine();
     if (!engine) {
-        logTerm("⚠️ Engine instance not ready. Booting eManager WebGPU engine...");
+        logTerm("⚠️ Engine instance not ready. Booting ePublisher WebGPU engine...");
         await bootManagerEngine();
         engine = getEngine();
         if (!engine) {
-            history.innerHTML += `<div class="chat-msg chat-rob" style="color: #a61c1c;"><b>eManager:</b> WebGPU engine is unavailable.</div>`;
-            history.scrollTop = history.scrollHeight;
+            targetReplyDiv.style.color = "#a61c1c";
+            targetReplyDiv.innerHTML = `<b>ePublisher:</b> WebGPU engine is unavailable.`;
+            if (history) history.scrollTop = history.scrollHeight;
             return;
         }
     }
 
     isExecuting = true;
-    inputField.disabled = true;
+    if (inputField) inputField.disabled = true;
     if (sendBtn) sendBtn.disabled = true;
-
-    logTerm(`💬 [chat.js -> sendChatMessage] Query submitted to ${cartridgeMeta.name}.`);
-    history.innerHTML += `<div class="chat-msg chat-user"><b>You:</b> ${escapeHtml(trimmedQuery)}</div>`;
-    inputField.value = "";
-    history.scrollTop = history.scrollHeight;
 
     const statusDiv = document.createElement("div");
     statusDiv.className = "chat-msg chat-system";
     statusDiv.style.cssText = "color: #64748b; font-style: italic; margin: 4px 0;";
-    statusDiv.innerHTML = `⚙️ Executing <code>algorithms/cartridge_orchestrator.js</code> (see 📡 System Terminal)...`;
-    history.appendChild(statusDiv);
-    history.scrollTop = history.scrollHeight;
-
-    const replyDiv = document.createElement("div");
-    replyDiv.className = "chat-msg chat-rob";
+    statusDiv.innerHTML = isRegenerate
+        ? `🔄 Regenerating post via <code>algorithms/cartridge_orchestrator.js</code>...`
+        : `⚙️ Composing post via <code>algorithms/cartridge_orchestrator.js</code>...`;
+    if (history) {
+        history.appendChild(statusDiv);
+        history.scrollTop = history.scrollHeight;
+    }
 
     try {
-        // Record & normalize user input string before passing to orchestrator
-        const recordedQuery = recordInput(trimmedQuery, { source: "chat" });
+        const recordedQuery = recordInput(sourceQuery, {
+            source: isRegenerate ? "regenerate" : "chat",
+            cartridge: cartridgeMeta.id
+        });
         const runner = getRunner();
         const tuners = getCurrentTuners();
 
@@ -106,31 +137,109 @@ export async function sendChatMessage() {
             statusDiv.parentNode.removeChild(statusDiv);
         }
 
-        const finalOutput = String(resultText ?? "");
-        if (typeof window.marked !== "undefined" && window.marked.parse) {
-            replyDiv.innerHTML = "<b>eManager:</b> " + window.marked.parse(finalOutput);
-        } else {
-            replyDiv.innerHTML = "<b>eManager:</b> " + escapeHtml(finalOutput).replace(/\n/g, "<br>");
-        }
-        history.appendChild(replyDiv);
-        history.scrollTop = history.scrollHeight;
+        const finalOutput = String(resultText ?? "").trim();
+        renderPublisherResponse(targetReplyDiv, finalOutput, sourceQuery);
 
-        logTerm(`✅ Cartridge returned final response (${finalOutput.length} chars).`);
+        if (history) {
+            if (!targetReplyDiv.parentNode) {
+                history.appendChild(targetReplyDiv);
+            }
+            history.scrollTop = history.scrollHeight;
+        }
+
+        logTerm(`✅ ePublisher output ready (${finalOutput.length} chars).`);
     } catch (err) {
         if (statusDiv.parentNode) {
             statusDiv.parentNode.removeChild(statusDiv);
         }
         logTerm(`🔴 Execution Error: ${err.message}`);
-        replyDiv.style.color = "#a61c1c";
-        replyDiv.innerHTML = `<b>eManager Error:</b> ${escapeHtml(err.message)}`;
-        history.appendChild(replyDiv);
-        history.scrollTop = history.scrollHeight;
+        targetReplyDiv.style.color = "#a61c1c";
+        targetReplyDiv.innerHTML = `<b>ePublisher:</b> ${escapeHtml(err.message)}`;
+        if (history) {
+            if (!targetReplyDiv.parentNode) {
+                history.appendChild(targetReplyDiv);
+            }
+            history.scrollTop = history.scrollHeight;
+        }
     } finally {
         isExecuting = false;
-        inputField.disabled = false;
+        if (inputField) {
+            inputField.disabled = false;
+            if (!isRegenerate) inputField.focus();
+        }
         if (sendBtn) sendBtn.disabled = false;
-        inputField.focus();
     }
+}
+
+function renderPublisherResponse(replyDiv, finalOutput, sourceQuery) {
+    replyDiv.style.color = "";
+    replyDiv.innerHTML = "";
+
+    const headerEl = document.createElement("div");
+    headerEl.innerHTML = `<b>ePublisher:</b>`;
+
+    const postBodyEl = document.createElement("div");
+    postBodyEl.className = "epublisher-post-output";
+    postBodyEl.style.cssText = "white-space: pre-line; margin: 6px 0 10px 0;";
+    postBodyEl.textContent = finalOutput;
+
+    const actionsEl = document.createElement("div");
+    actionsEl.className = "epublisher-post-actions";
+    actionsEl.style.cssText = "display: flex; gap: 8px; margin-top: 6px;";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "epublisher-action-btn copy-post-btn";
+    copyBtn.dataset.defaultLabel = "Copy Post";
+    copyBtn.textContent = "Copy Post";
+    copyBtn.addEventListener("click", () => copyPostToClipboard(finalOutput, copyBtn));
+
+    const regenBtn = document.createElement("button");
+    regenBtn.type = "button";
+    regenBtn.className = "epublisher-action-btn regen-post-btn";
+    regenBtn.dataset.defaultLabel = "Regenerate";
+    regenBtn.textContent = "Regenerate";
+    regenBtn.addEventListener("click", () => {
+        if (isExecuting) return;
+        executePublisherRun({
+            sourceQuery,
+            targetReplyDiv: replyDiv,
+            isRegenerate: true
+        });
+    });
+
+    actionsEl.appendChild(copyBtn);
+    actionsEl.appendChild(regenBtn);
+
+    replyDiv.appendChild(headerEl);
+    replyDiv.appendChild(postBodyEl);
+    replyDiv.appendChild(actionsEl);
+}
+
+export async function sendChatMessage() {
+    if (isExecuting) return;
+
+    const inputField = document.getElementById("chat-input");
+    const history = document.getElementById("chat-history");
+    if (!inputField || !history) return;
+
+    const rawQuery = inputField.value;
+    const trimmedQuery = rawQuery.trim();
+    if (!trimmedQuery) return;
+
+    logTerm(`💬 [chat.js -> sendChatMessage] Source submitted to ${cartridgeMeta.name}.`);
+    history.innerHTML += `<div class="chat-msg chat-user"><b>You:</b> ${escapeHtml(trimmedQuery)}</div>`;
+    inputField.value = "";
+    history.scrollTop = history.scrollHeight;
+
+    const replyDiv = document.createElement("div");
+    replyDiv.className = "chat-msg chat-rob";
+
+    await executePublisherRun({
+        sourceQuery: trimmedQuery,
+        targetReplyDiv: replyDiv,
+        isRegenerate: false
+    });
 }
 
 export function downloadChatAsTxt() {
@@ -142,7 +251,7 @@ export function downloadChatAsTxt() {
         return;
     }
 
-    let reportText = "--- eManager Orchestration Report ---\nGenerated: " + new Date().toISOString() + "\n\n";
+    let reportText = "--- ePublisher Session Report ---\nGenerated: " + new Date().toISOString() + "\n\n";
     for (const msg of msgs) {
         reportText += msg.innerText + "\n\n";
     }
@@ -151,7 +260,7 @@ export function downloadChatAsTxt() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `emanager_report_${Date.now()}.txt`;
+    a.download = `epublisher_report_${Date.now()}.txt`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

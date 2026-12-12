@@ -342,6 +342,43 @@ textarea#chat-input:disabled {
     width: 100%;
 }
 
+.epublisher-post-output {
+    white-space: pre-line;
+    margin: 6px 0 10px 0;
+}
+
+.epublisher-post-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+.epublisher-action-btn {
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    border: 1px solid var(--border-color);
+    background: #f3f4f6;
+    color: #1f2937;
+}
+
+.epublisher-action-btn:hover {
+    background: #e5e7eb;
+}
+
+.epublisher-action-btn.copy-post-btn {
+    background: var(--primary-blue);
+    border-color: var(--primary-blue);
+    color: #ffffff;
+}
+
+.epublisher-action-btn.copy-post-btn:hover {
+    background: var(--primary-hover);
+}
+
 /* Code Blocks & Formatting inside Rob's replies */
 .chat-msg pre {
     background: #0d1117;

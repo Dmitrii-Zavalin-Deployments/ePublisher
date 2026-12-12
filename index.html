@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="eManager — Autonomous AI Agent and deterministic JavaScript workflow orchestrator powered by local WebGPU Qwen2-0.5B for Dmitrii Zavalin’s Aerospace & IT Projects.">
-    <title>eManager — Agent Personnel Specification</title>
+    <meta name="description" content="ePublisher — Autonomous AI Agent (Junior Copywriter) and deterministic post composition workflow powered by local WebGPU Qwen2-0.5B for Dmitrii Zavalin’s Aerospace & IT Projects.">
+    <title>ePublisher — Agent Personnel Specification</title>
     <link rel="stylesheet" href="style.css">
     <!-- Optional Markdown renderer (falls back to safe text formatting in chat.js if offline/blocked) -->
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
@@ -29,7 +29,7 @@
                 <!-- Card Header -->
                 <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #e5e9f0; padding-bottom: 12px; margin-bottom: 12px;">
                     <div style="display: flex; align-items: baseline; gap: 10px;">
-                        <h1 style="margin: 0; font-size: 1.75em; line-height: 1;">eManager</h1>
+                        <h1 style="margin: 0; font-size: 1.75em; line-height: 1;">ePublisher</h1>
                         <span style="font-size: 0.85em; color: #64748b; font-weight: 500;">· Agent Personnel Specification</span>
                     </div>
                     <span class="status-badge" style="background: #eef4fb; color: #0b3d75; font-weight: 600; font-size: 0.78em;">
@@ -45,7 +45,7 @@
                                 Position Title
                             </td>
                             <td style="padding: 8px 0; color: #1e293b; font-weight: 500; text-align: left; background: transparent;">
-                                Junior Algorithmic Operations &amp; Workflow Coordinator (Autonomous AI Agent)
+                                Junior Copywriter (Autonomous AI Agent)
                             </td>
                         </tr>
                         <tr style="border-bottom: 1px solid #f1f5f9;">
@@ -61,7 +61,7 @@
                                 Job Duties
                             </td>
                             <td style="padding: 8px 0; color: #1e293b; text-align: left; background: transparent;">
-                                Deterministic JavaScript workflow orchestrator; executes structured logic pipelines, filters and validates operational data, invokes local WebGPU neural subroutines for targeted micro-tasks, and compiles structured reports
+                                Deterministic JavaScript post composer; extracts topic keywords and hashtags locally via <code>vendor/</code> NLP modules, drafts scannable social/forum copy with Qwen2-0.5B for KDP books, listings, tools, and articles, and formats ready-to-copy posts with trailing links
                             </td>
                         </tr>
                         <tr>
@@ -78,18 +78,18 @@
         </div>
 
         <div class="dashboard-grid">
-            <!-- LEFT COLUMN: Execution Workspace -->
+            <!-- LEFT COLUMN: Composition Workspace -->
             <div>
                 <div class="card left-column-card">
                     <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
-                        <h2 style="margin: 0;">⚙️ Autonomous Orchestration Workspace</h2>
+                        <h2 style="margin: 0;">✍️ Post Composition Workspace</h2>
                         <div>
                             <span id="engine-status-badge" class="status-badge">⏳ Initializing...</span>
                         </div>
                     </div>
                     
                     <div id="chat-history">
-                        <div class="chat-msg chat-rob"><b>eManager:</b> Initializing autonomous orchestration engine... Please wait.</div>
+                        <div class="chat-msg chat-rob"><b>ePublisher:</b> Initializing local publishing engine... Please wait.</div>
                     </div>
 
                     <!-- INPUT SECTION -->
@@ -97,7 +97,7 @@
                         <textarea id="chat-input" rows="3" placeholder="Initializing engine..." disabled onkeydown="handleChatKeydown(event)"></textarea>
                         
                         <div style="display: flex; flex-direction: column; gap: 8px; width: 180px;">
-                            <button id="send-btn" class="btn" style="flex: 1;" onclick="sendChatMessage()" disabled>Execute ▶️</button>
+                            <button id="send-btn" class="btn" style="flex: 1;" onclick="sendChatMessage()" disabled>Compose Post ▶️</button>
                             <button class="btn btn-secondary" style="flex: 1; white-space: nowrap;" onclick="downloadChatAsTxt()">Export Report 📥</button>
                         </div>
                     </div>
@@ -113,7 +113,7 @@
                         <span id="module-status" class="status-badge">Loading Logic Module...</span>
                     </div>
                     <div style="margin-top: 14px;">
-                        <button class="btn btn-danger" style="width: 100%;" onclick="wipeWebGPUCache()">🧹 Clear Application Cache &amp; Restart eManager</button>
+                        <button class="btn btn-danger" style="width: 100%;" onclick="wipeWebGPUCache()">🧹 Clear Application Cache &amp; Restart ePublisher</button>
                     </div>
                 </div>
 
@@ -140,7 +140,7 @@
                             </div>
 
                             <div class="tuner-desc" id="temp-desc" style="margin-top: 6px;">
-                                Default sampling entropy for neural subroutines (0.00 recommended for deterministic classification; JS modules may override per step).
+                                Default sampling entropy for neural subroutines (0.00 recommended for deterministic phrasing; JS modules may override per step).
                             </div>
                         </div>
 
@@ -178,7 +178,7 @@
                 <!-- Terminal Output Monitor -->
                 <div class="card" id="terminal-card">
                     <h2>📡 System Terminal</h2>
-                    <div id="log-terminal">System Ready. Initializing autonomous orchestration sequence...</div>
+                    <div id="log-terminal">System Ready. Initializing ePublisher sequence...</div>
                 </div>
             </div>
         </div>
@@ -216,7 +216,7 @@
             slider.max = "1.0";
             slider.step = "0.05";
             if (descDisplay) {
-                descDisplay.innerText = "Default sampling entropy for neural subroutines (0.00 recommended for deterministic classification; JS modules may override per step).";
+                descDisplay.innerText = "Default sampling entropy for neural subroutines (0.00 recommended for deterministic phrasing; JS modules may override per step).";
             }
 
             if (parseFloat(slider.value) > 1.0) {
