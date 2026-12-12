@@ -1,31 +1,22 @@
 // algorithms/keyword_ranker.js
 // Deterministic JavaScript topic detector, token/bigram frequency scorer,
-// stopword filter, and local lexicon matcher for ePublisher (zero API calls).
+// stopword filter, and local lexicon matcher for ePublisher.
+// Uses strictly vendored offline ESM libraries from ../vendor/ (zero internet/API calls).
 
 import { TOPIC_LEXICON, DEFAULT_TOPIC } from "../vendor/publisher_lexicon/topic_keywords.js";
+import { removeStopwords, eng } from "../vendor/stopword/dist/stopword.esm.mjs";
+import nlp from "../vendor/compromise/builds/three/compromise-three.mjs";
 
-const DEFAULT_STOPWORDS = new Set([
-  "a", "about", "above", "after", "again", "against", "all", "am", "an", "and",
-  "any", "are", "aren't", "as", "at", "be", "because", "been", "before", "being",
-  "below", "between", "both", "but", "by", "can", "can't", "cannot", "could",
-  "couldn't", "did", "didn't", "do", "does", "doesn't", "doing", "don't", "down",
-  "during", "each", "few", "for", "from", "further", "get", "got", "had", "has",
-  "hasn't", "have", "haven't", "having", "he", "her", "here", "hers", "herself",
-  "him", "himself", "his", "how", "i", "if", "in", "into", "is", "isn't", "it",
-  "it's", "its", "itself", "just", "let's", "like", "make", "made", "many",
-  "may", "me", "more", "most", "much", "must", "my", "myself", "no", "nor",
-  "not", "now", "of", "off", "on", "once", "only", "or", "other", "ought", "our",
-  "ours", "ourselves", "out", "over", "own", "same", "she", "should",
-  "shouldn't", "so", "some", "such", "than", "that", "the", "their", "theirs",
-  "them", "themselves", "then", "there", "these", "they", "this", "those",
-  "through", "to", "too", "under", "until", "up", "use", "used", "using",
-  "very", "want", "was", "wasn't", "we", "were", "weren't", "what", "when",
-  "where", "which", "while", "who", "whom", "why", "will", "with", "won't",
-  "would", "wouldn't", "you", "your", "yours", "yourself", "yourselves"
+const EXTRA_STOPWORDS = new Set([
+  "also", "can", "could", "get", "got", "just", "like", "make", "made",
+  "may", "might", "must", "need", "new", "one", "really", "see", "should",
+  "still", "take", "thing", "things", "use", "used", "using", "via",
+  "want", "way", "well", "will", "work", "works", "would"
 ]);
 
 /**
- * Strips URLs and normalizes text into clean lowercase tokens.
+ * Strips URLs, normalizes text, and removes stopwords deterministically using
+ * the vendored `stopword` ESM library + local domain filler filters.
  */
 function tokenizeClean(text) {
   const withoutUrls = String(text || "").replace(/https?:\/\/\S+/gi, " ");
@@ -36,9 +27,40 @@ function tokenizeClean(text) {
     .map((t) => t.replace(/^[^a-z0-9#]+|[^a-z0-9+]+$/g, ""))
     .filter(Boolean);
 
-  return rawTokens.filter(
-    (tok) => tok.length >= 2 && !DEFAULT_STOPWORDS.has(tok) && !/^\d+$/.test(tok)
+  const withoutEnglishStopwords = removeStopwords(rawTokens, eng);
+
+  return withoutEnglishStopwords.filter(
+    (tok) => tok.length >= 2 && !EXTRA_STOPWORDS.has(tok) && !/^\d+$/.test(tok)
   );
+}
+
+/**
+ * Extracts high-signal nouns, noun phrases, and topics locally via the
+ * vendored `compromise` ESM library (100% offline).
+ */
+function extractLocalNlpPhrases(text) {
+  const cleanText = String(text || "").replace(/https?:\/\/\S+/gi, " ").trim();
+  if (!cleanText) return [];
+
+  const doc = nlp(cleanText);
+  const rawTerms = [
+    ...doc.nouns().out("array"),
+    ...doc.topics().out("array"),
+  ];
+
+  const normalized = [];
+  const seen = new Set();
+
+  for (const item of rawTerms) {
+    const cleanedTokens = tokenizeClean(item);
+    if (cleanedTokens.length === 0 || cleanedTokens.length > 3) continue;
+    const phrase = cleanedTokens.join(" ");
+    if (phrase.length < 2 || seen.has(phrase)) continue;
+    seen.add(phrase);
+    normalized.push(phrase);
+  }
+
+  return normalized;
 }
 
 /**
@@ -135,6 +157,7 @@ export function extractTopicAndKeywords(text, options = {}) {
   const lowerText = String(text || "").toLowerCase();
   const tokens = tokenizeClean(text);
   const bigrams = extractBigrams(tokens);
+  const nlpPhrases = extractLocalNlpPhrases(text);
 
   const termFreq = new Map();
   for (const tok of tokens) {
@@ -167,7 +190,12 @@ export function extractTopicAndKeywords(text, options = {}) {
     addScore(bg, 2.2 + count * 1.2);
   }
 
-  // 3. Boost local lexicon keywords matching the detected topic or input text
+  // 3. Boost local compromise NLP nouns & topic entities
+  for (const phrase of nlpPhrases) {
+    addScore(phrase, phrase.includes(" ") ? 2.6 : 1.8);
+  }
+
+  // 4. Boost local lexicon keywords matching the detected topic or input text
   for (const kw of lexiconEntry.keywords || []) {
     const cleanKw = String(kw).toLowerCase().trim();
     if (!cleanKw) continue;

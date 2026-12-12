@@ -4,7 +4,7 @@ import { bootManagerEngine } from "./engine.js";
 import { sendChatMessage, handleChatKeydown, downloadChatAsTxt } from "./chat.js";
 import { cartridgeMeta } from "./algorithms/cartridge_orchestrator.js";
 
-console.log("[Module Loaded] app.js | Initializing Automatic Boot Sequence");
+console.log("[Module Loaded] ePublisher app.js | Initializing Automatic Boot Sequence");
 
 window.sendChatMessage = sendChatMessage;
 window.handleChatKeydown = handleChatKeydown;
@@ -24,7 +24,7 @@ function updateModuleBadge() {
 
 // Automatic sequential boot sequence on page load
 async function autoBootSequence() {
-    logTerm("🏁 [app.js -> autoBootSequence] Starting eManager automated startup flow...");
+    logTerm("🏁 [app.js -> autoBootSequence] Starting ePublisher automated startup flow...");
 
     updateModuleBadge();
 

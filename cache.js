@@ -1,6 +1,6 @@
 import { logTerm } from "./logger.js";
 
-console.log("[Module Loaded] cache.js | Functions: purgeStorageOnly, wipeWebGPUCache");
+console.log("[Module Loaded] ePublisher cache.js | Functions: purgeStorageOnly, wipeWebGPUCache");
 
 export async function purgeStorageOnly() {
     logTerm("🧹 [cache.js -> purgeStorageOnly] Executing automatic pre-boot storage cleanup...");
@@ -59,7 +59,7 @@ export async function wipeWebGPUCache() {
 
     if (inputField) {
         inputField.disabled = true;
-        inputField.placeholder = "Clearing application cache & restarting eManager...";
+        inputField.placeholder = "Clearing application cache & restarting ePublisher...";
     }
     if (sendBtn) {
         sendBtn.disabled = true;

@@ -1,7 +1,7 @@
 import * as webllm from "./vendor/webllm/index.js";
 import { logTerm, getBasePath } from "./logger.js";
 
-console.log("[Module Loaded] engine.js | Functions: bootManagerEngine, getEngine, generate");
+console.log("[Module Loaded] ePublisher engine.js | Functions: bootManagerEngine, getEngine, generate");
 
 let engine = null;
 let isBooting = false;
@@ -79,7 +79,7 @@ export async function bootManagerEngine() {
 
     logTerm(`⚡ Initializing local WebGPU engine for model: ${selectedModel}`);
     if (history) {
-        history.innerHTML = `<div class="chat-msg chat-rob"><b>eManager:</b> Initializing local WebGPU engine... Please wait.</div>`;
+        history.innerHTML = `<div class="chat-msg chat-rob"><b>ePublisher:</b> Initializing local WebGPU engine... Please wait.</div>`;
         history.scrollTop = history.scrollHeight;
     }
 
@@ -126,13 +126,13 @@ export async function bootManagerEngine() {
         await warmupEngine(engine);
 
         if (history) {
-            history.innerHTML = `<div class="chat-msg chat-rob"><b>eManager:</b> Local Qwen2-0.5B WebGPU engine is ready. Submit a query or payload to execute your algorithm.</div>`;
+            history.innerHTML = `<div class="chat-msg chat-rob"><b>ePublisher:</b> Local Qwen2-0.5B WebGPU engine is ready. Paste text or product details + link to compose a scannable post.</div>`;
             history.scrollTop = history.scrollHeight;
         }
 
         if (inputField) {
             inputField.disabled = false;
-            inputField.placeholder = "Enter query or data payload for eManager...";
+            inputField.placeholder = "Paste source text or product details + link for ePublisher...";
         }
         if (sendBtn) {
             sendBtn.disabled = false;
@@ -142,12 +142,12 @@ export async function bootManagerEngine() {
             statusBadge.className = "status-badge running";
             statusBadge.innerText = "🟢 Engine Running";
         }
-        logTerm("🟢 eManager WebGPU engine is online!");
+        logTerm("🟢 ePublisher WebGPU engine is online!");
         isBooting = false;
     } catch (err) {
         logTerm(`🔴 CRITICAL WebGPU Error: ${err.message}`);
         if (history) {
-            history.innerHTML += `<div class="chat-msg chat-rob" style="color: #a61c1c;"><b>eManager:</b> WebGPU Error: ${err.message}.</div>`;
+            history.innerHTML += `<div class="chat-msg chat-rob" style="color: #a61c1c;"><b>ePublisher:</b> WebGPU Error: ${err.message}.</div>`;
             history.scrollTop = history.scrollHeight;
         }
         if (statusBadge) {
@@ -178,7 +178,7 @@ export async function generate({ prompt, systemPrompt = "", temperature = 0.0, m
         await bootManagerEngine();
     }
     if (!engine) {
-        throw new Error("eManager WebGPU engine is not initialized.");
+        throw new Error("ePublisher WebGPU engine is not initialized.");
     }
 
     const messages = [];

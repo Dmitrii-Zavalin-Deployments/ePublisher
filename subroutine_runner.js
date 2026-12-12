@@ -3,7 +3,7 @@
 // and enforcing "Allow Logic Module Overrides" against UI tuner settings.
 
 /**
- * Default tuner settings matching the eManager UI defaults.
+ * Default tuner settings matching the ePublisher UI defaults.
  */
 export const DEFAULT_TUNER_SETTINGS = Object.freeze({
   defaultTemperature: 0.0,
@@ -78,7 +78,7 @@ export function resolveGenerationParams(tunerState = {}, stepOverrides = {}) {
  */
 export function createSubroutineRunner({ generate, getTuners, log }) {
   if (typeof generate !== "function") {
-    throw new Error("subroutine_runner.js requires a valid `generate` function from engine.js.");
+    throw new Error("ePublisher subroutine_runner.js requires a valid `generate` function from engine.js.");
   }
 
   const emitLog = (msg) => {
@@ -107,7 +107,7 @@ export function createSubroutineRunner({ generate, getTuners, log }) {
 
     const stepLabel = options.stepName ? ` [${options.stepName}]` : "";
     emitLog(
-      `Qwen2-0.5B${stepLabel} -> temp=${temperature}, maxTokens=${maxTokens}` +
+      `ePublisher Qwen2-0.5B${stepLabel} -> temp=${temperature}, maxTokens=${maxTokens}` +
         (overridesApplied ? " (module override)" : " (UI default)")
     );
 
@@ -120,7 +120,7 @@ export function createSubroutineRunner({ generate, getTuners, log }) {
     });
     const elapsedMs = Math.round(performance.now() - startMs);
 
-    emitLog(`Qwen2-0.5B${stepLabel} completed in ${elapsedMs} ms.`);
+    emitLog(`ePublisher Qwen2-0.5B${stepLabel} completed in ${elapsedMs} ms.`);
     return response;
   }
 
