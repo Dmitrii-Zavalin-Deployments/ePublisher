@@ -1,4 +1,4 @@
-name: Deploy eManager to GitHub Pages
+name: Deploy ePublisher to GitHub Pages
 
 on:
   # Automatically run on every push to the main branch
@@ -28,8 +28,9 @@ jobs:
       # =========================================================================
       # 1. CHECKOUT REPOSITORY
       # -------------------------------------------------------------------------
-      # Checks out repository files (including algorithms/, runtime modules, and
-      # binary model shards in vendor/) into the build workspace.
+      # Checks out repository files (including algorithms/, runtime modules,
+      # vendored offline libraries, and model shards in vendor/) into the build
+      # workspace.
       # =========================================================================
       - name: 🗂️ Checkout Repository
         uses: actions/checkout@v4
@@ -37,7 +38,25 @@ jobs:
           fetch-depth: 0
 
       # =========================================================================
-      # 2. CONFIGURE GITHUB PAGES ENVIRONMENT
+      # 2. VERIFY VENDORED OFFLINE ASSETS
+      # -------------------------------------------------------------------------
+      # Confirms required offline packages, lexicons, WASM, and Qwen2-0.5B shards
+      # exist locally inside vendor/ before packaging (zero external npm installs).
+      # =========================================================================
+      - name: 📦 Verify Vendored Offline Assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d vendor
+          test -f vendor/stopword/dist/stopword.esm.mjs
+          test -f vendor/compromise/builds/three/compromise-three.mjs
+          test -f vendor/publisher_lexicon/topic_keywords.js
+          test -f vendor/webllm/index.js
+          test -d vendor/qwen2-0.5b
+          echo "Verified vendored offline dependencies in vendor/."
+
+      # =========================================================================
+      # 3. CONFIGURE GITHUB PAGES ENVIRONMENT
       # -------------------------------------------------------------------------
       # Automatically initializes base paths, metadata, and deployment configurations
       # required for static hosting on GitHub Pages.
@@ -46,10 +65,10 @@ jobs:
         uses: actions/configure-pages@v5
 
       # =========================================================================
-      # 3. UPLOAD STATIC WEBSITE ARTIFACT
+      # 4. UPLOAD STATIC WEBSITE ARTIFACT
       # -------------------------------------------------------------------------
-      # Bundles the repository files—including `algorithms/` and the binary model
-      # shards and WASM assets inside `vendor/`—into a deployment package.
+      # Bundles the repository files—including `algorithms/` and all vendored
+      # modules, WASM, and model shards inside `vendor/`—into a deployment package.
       # =========================================================================
       - name: 📦 Bundle & Upload Web Assets
         uses: actions/upload-pages-artifact@v3
@@ -57,7 +76,7 @@ jobs:
           path: '.'  # Uploads the entire root directory including algorithms/ and vendor/
 
       # =========================================================================
-      # 4. PUBLISH TO GITHUB PAGES CDN
+      # 5. PUBLISH TO GITHUB PAGES CDN
       # -------------------------------------------------------------------------
       # Pushes the generated artifact directly to the live GitHub Pages host.
       # Your browser will receive the files over standard HTTPS.
