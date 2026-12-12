@@ -1,133 +1,98 @@
-// vendor/publisher_lexicon/post_templates.js
-// Constant local post hook & call-to-action (CTA) templates for ePublisher.
-// Designed for quick visual scanning, 1-2 punchy phrases, and a clean link at the end.
-// Runs 100% locally with zero network or API calls.
+console.log("[Module Loaded] ePublisher vendor/publisher_lexicon/post_templates.js | Plain-Text Templates Ready");
 
-export const POST_TEMPLATES = {
-  books_publishing_kdp: [
-    {
-      id: "kdp_hook_read",
-      pattern: "{hook} Practical guide built for fast reference.",
-      format: ({ hook, hasLink }) =>
-        hasLink
-          ? `${hook} Read the full guide here:`
-          : `${hook} Practical technical reference.`,
-    },
-    {
-      id: "kdp_hook_edition",
-      pattern: "{hook} Structured step by step for hands-on builders.",
-      format: ({ hook, hasLink }) =>
-        hasLink
-          ? `${hook} Get the book here:`
-          : `${hook} Hands-on technical breakdown.`,
-    },
-  ],
-
-  hardware_marketplace_ebay: [
-    {
-      id: "ebay_spec_ready",
-      pattern: "{hook} Ready for immediate dispatch.",
-      format: ({ hook, hasLink }) =>
-        hasLink
-          ? `${hook} View listing & specs:`
-          : `${hook} Hardware & component details.`,
-    },
-    {
-      id: "ebay_tested_unit",
-      pattern: "{hook} Checked specs and clear condition notes.",
-      format: ({ hook, hasLink }) =>
-        hasLink
-          ? `${hook} See full listing:`
-          : `${hook} Verified hardware notes.`,
-    },
-  ],
-
-  software_webgpu_ai: [
-    {
-      id: "tool_local_first",
-      pattern: "{hook} Runs locally with zero cloud lock-in.",
-      format: ({ hook, hasLink }) =>
-        hasLink
-          ? `${hook} Try or inspect it here:`
-          : `${hook} Local-first architecture notes.`,
-    },
-    {
-      id: "tool_deterministic",
-      pattern: "{hook} Deterministic logic paired with lightweight local AI.",
-      format: ({ hook, hasLink }) =>
-        hasLink
-          ? `${hook} Check out the build:`
-          : `${hook} Deterministic pipeline breakdown.`,
-    },
-  ],
-
-  aerospace_engineering: [
-    {
-      id: "aero_sim_hook",
-      pattern: "{hook} Focused on real physics and repeatable modeling.",
-      format: ({ hook, hasLink }) =>
-        hasLink
-          ? `${hook} Explore the details:`
-          : `${hook} Engineering & simulation notes.`,
-    },
-  ],
-
-  ocean_energy_marine: [
-    {
-      id: "ocean_systems_hook",
-      pattern: "{hook} Built around practical marine & power mechanics.",
-      format: ({ hook, hasLink }) =>
-        hasLink
-          ? `${hook} See the full breakdown:`
-          : `${hook} Marine & power engineering notes.`,
-    },
-  ],
-
-  general_tech: [
-    {
-      id: "scan_hook_link",
-      pattern: "{hook}",
-      format: ({ hook, hasLink }) =>
-        hasLink
-          ? `${hook} Full details:`
-          : `${hook}`,
-    },
-    {
-      id: "curiosity_short",
-      pattern: "{hook} Worth a quick look if you build or ship tools.",
-      format: ({ hook, hasLink }) =>
-        hasLink
-          ? `${hook} More info here:`
-          : `${hook}`,
-    },
-  ],
+/**
+ * Plain-text-only post templates for ePublisher.
+ * Rules enforced across all templates:
+ * - No emojis or decorative symbols
+ * - No bullet points, numbered lists, or markdown formatting
+ * - No hashtags (#)
+ * - No bracket placeholders ([Link], [Amazon Link], etc.)
+ * - Links (when present) are appended cleanly at the end by post_composer / cartridge_orchestrator
+ */
+export const PLAIN_TEXT_TEMPLATES = {
+    book: [
+        "Published a new technical guide covering {topics}. {summary}",
+        "New book release focused on {topics}. {summary}",
+        "Sharing a practical reference on {topics} for builders and readers. {summary}"
+    ],
+    tool: [
+        "Built a local tool focused on {topics}. {summary}",
+        "Working on a practical workflow for {topics}. {summary}",
+        "Sharing notes on a new utility for {topics}. {summary}"
+    ],
+    article: [
+        "Wrote up notes on {topics}. {summary}",
+        "Sharing a breakdown of {topics}. {summary}",
+        "Published technical notes covering {topics}. {summary}"
+    ],
+    listing: [
+        "Listing available for {topics}. {summary}",
+        "Sharing item details for {topics}. {summary}"
+    ],
+    update: [
+        "Progress update on {topics}. {summary}",
+        "Sharing a quick update on {topics}. {summary}"
+    ],
+    general: [
+        "Notes on {topics}. {summary}",
+        "Sharing a plain overview of {topics}. {summary}"
+    ]
 };
 
 /**
- * Deterministically selects a post template for the detected topic.
+ * Resolves a plain-text template for a given content type and fills verified slots cleanly.
+ * Never leaves unfilled `{placeholders}` or `[bracket tags]` behind.
  *
- * @param {Object} [opts]
- * @param {string} [opts.topic]
- * @param {boolean} [opts.hasLink]
+ * @param {Object} [params]
+ * @param {string} [params.itemType="general"]
+ * @param {string[]} [params.topics=[]]
+ * @param {string} [params.summary=""]
+ * @param {number} [params.variantIndex=0]
+ * @returns {string}
  */
-export function pickPostTemplate({ topic = "general_tech", hasLink = false } = {}) {
-  const pool =
-    POST_TEMPLATES[topic] ||
-    POST_TEMPLATES.general_tech;
+export function renderPlainTextTemplate(params = {}) {
+    const typeKey = typeof params.itemType === "string" && params.itemType.trim()
+        ? params.itemType.trim().toLowerCase()
+        : "general";
 
-  if (!Array.isArray(pool) || pool.length === 0) {
-    return {
-      id: "fallback_direct",
-      pattern: "{hook}",
-      format: ({ hook }) => hook,
-    };
-  }
+    const pool = PLAIN_TEXT_TEMPLATES[typeKey] || PLAIN_TEXT_TEMPLATES.general;
+    const idx = Number.isInteger(params.variantIndex) && params.variantIndex >= 0
+        ? params.variantIndex % pool.length
+        : 0;
 
-  // Prefer templates whose CTA aligns with whether a link is present
-  if (hasLink) {
-    const linkTemplate = pool.find((t) => /here:|listing:|specs:|build:|details:/i.test(t.format({ hook: "X", hasLink: true })));
-    if (linkTemplate) return linkTemplate;
-  }
+    const cleanTopics = Array.isArray(params.topics)
+        ? params.topics
+            .map((t) => String(t ?? "").replace(/[#\[\]<>_*`~]/g, "").trim())
+            .filter(Boolean)
+            .slice(0, 3)
+        : [];
 
-  return pool[0];
+    const topicsText = cleanTopics.length > 0
+        ? cleanTopics.join(", ")
+        : "this project";
+
+    let summaryText = typeof params.summary === "string"
+        ? params.summary.replace(/\[[^\]]*\]/g, "").replace(/#[A-Za-z0-9_]+/g, "").replace(/\s+/g, " ").trim()
+        : "";
+
+    if (summaryText && !/[.!?]$/.test(summaryText)) {
+        summaryText += ".";
+    }
+
+    let rendered = pool[idx]
+        .replace(/\{topics\}/g, topicsText)
+        .replace(/\{summary\}/g, summaryText);
+
+    // Strip any leftover template braces or bracket tokens just in case
+    rendered = rendered
+        .replace(/\{[^}]*\}/g, "")
+        .replace(/\[[^\]]*\]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+
+    if (rendered && !/[.!?]$/.test(rendered)) {
+        rendered += ".";
+    }
+
+    return rendered;
 }
