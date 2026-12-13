@@ -11,31 +11,31 @@ console.log("[Module Loaded] ePublisher vendor/publisher_lexicon/post_templates.
  */
 export const PLAIN_TEXT_TEMPLATES = {
     book: [
-        "Published a new technical guide covering {topics}. {summary}",
+        "Published a technical guide covering {topics}. {summary}",
         "New book release focused on {topics}. {summary}",
-        "Sharing a practical reference on {topics} for builders and readers. {summary}"
+        "Reference notes on {topics} for builders and readers. {summary}"
     ],
     tool: [
-        "Built a local tool focused on {topics}. {summary}",
-        "Working on a practical workflow for {topics}. {summary}",
-        "Sharing notes on a new utility for {topics}. {summary}"
+        "Local tool focused on {topics}. {summary}",
+        "Workflow for {topics}. {summary}",
+        "Notes on a utility for {topics}. {summary}"
     ],
     article: [
-        "Wrote up notes on {topics}. {summary}",
-        "Sharing a breakdown of {topics}. {summary}",
-        "Published technical notes covering {topics}. {summary}"
+        "Notes on {topics}. {summary}",
+        "Breakdown of {topics}. {summary}",
+        "Technical notes covering {topics}. {summary}"
     ],
     listing: [
-        "Listing available for {topics}. {summary}",
-        "Sharing item details for {topics}. {summary}"
+        "Listing for {topics}. {summary}",
+        "Item details for {topics}. {summary}"
     ],
     update: [
-        "Progress update on {topics}. {summary}",
-        "Sharing a quick update on {topics}. {summary}"
+        "Update on {topics}. {summary}",
+        "Progress notes on {topics}. {summary}"
     ],
     general: [
         "Notes on {topics}. {summary}",
-        "Sharing a plain overview of {topics}. {summary}"
+        "Overview of {topics}. {summary}"
     ]
 };
 
@@ -69,7 +69,7 @@ export function renderPlainTextTemplate(params = {}) {
 
     const topicsText = cleanTopics.length > 0
         ? cleanTopics.join(", ")
-        : "this project";
+        : "this topic";
 
     let summaryText = typeof params.summary === "string"
         ? params.summary.replace(/\[[^\]]*\]/g, "").replace(/#[A-Za-z0-9_]+/g, "").replace(/\s+/g, " ").trim()
@@ -83,7 +83,6 @@ export function renderPlainTextTemplate(params = {}) {
         .replace(/\{topics\}/g, topicsText)
         .replace(/\{summary\}/g, summaryText);
 
-    // Strip any leftover template braces or bracket tokens just in case
     rendered = rendered
         .replace(/\{[^}]*\}/g, "")
         .replace(/\[[^\]]*\]/g, "")

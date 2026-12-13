@@ -1,7 +1,8 @@
 import nlp from "../vendor/compromise/builds/three/compromise-three.mjs";
 import { removeStopwords, eng } from "../vendor/stopword/dist/stopword.esm.mjs";
+import { getStopwordDensityWeight } from "../vendor/publisher_lexicon/topic_keywords.js";
 
-console.log("[Module Loaded] ePublisher algorithms/keyword_ranker.js | Functions: rankKeywords, extractTopPhrases");
+console.log("[Module Loaded] ePublisher algorithms/keyword_ranker.js | Functions: computeTermFrequencies, rankKeywords, extractTopPhrases");
 
 const URL_REGEX = /https?:\/\/[^\s<>"')\]]+/gi;
 const HASHTAG_REGEX = /#[A-Za-z0-9_]+/g;
@@ -12,7 +13,7 @@ function cleanCandidatePhrase(rawPhrase) {
         return "";
     }
 
-    let cleaned = String(rawPhrase)
+    const cleaned = String(rawPhrase)
         .replace(URL_REGEX, " ")
         .replace(HASHTAG_REGEX, " ")
         .replace(EMOJI_AND_SYMBOL_REGEX, " ")
@@ -54,8 +55,43 @@ function countOccurrences(haystackLower, phraseLower) {
 }
 
 /**
- * Ranks clean noun and topic phrases from text using compromise and stopword.
- * Never returns empty strings, comma-led junk, or raw tags.
+ * Computes a deterministic frequency map of non-stopword terms from text.
+ *
+ * @param {string} rawText
+ * @returns {Map<string, number>}
+ */
+export function computeTermFrequencies(rawText) {
+    const freqMap = new Map();
+    const text = typeof rawText === "string" ? rawText : String(rawText ?? "");
+    const cleanInput = text
+        .replace(URL_REGEX, " ")
+        .replace(HASHTAG_REGEX, " ")
+        .replace(EMOJI_AND_SYMBOL_REGEX, " ")
+        .trim();
+
+    if (!cleanInput) {
+        return freqMap;
+    }
+
+    const doc = nlp(cleanInput);
+    const rawTerms = Array.isArray(doc.terms().out("array")) ? doc.terms().out("array") : [];
+    const normalized = rawTerms
+        .map((t) => String(t ?? "").toLowerCase().replace(/[^a-z0-9.+#-]/g, "").replace(/^[.+-]+|[.+-]+$/g, ""))
+        .filter((w) => w.length > 1 || /^\d+$/.test(w));
+
+    const meaningful = removeStopwords(normalized, eng).filter((w) => w.length > 1 || /^\d+$/.test(w));
+    for (const term of meaningful) {
+        freqMap.set(term, (freqMap.get(term) || 0) + 1);
+    }
+
+    return freqMap;
+}
+
+/**
+ * Ranks clean noun and topic phrases using only universal linguistic signals:
+ * - compromise topic/noun tagging
+ * - stopword content-density ratio
+ * - sublinear occurrence frequency (1 + ln(freq))
  *
  * @param {string} rawText
  * @param {Object} [options]
@@ -83,16 +119,22 @@ export function rankKeywords(rawText, options = {}) {
     const lowerText = cleanInput.toLowerCase();
     const scoredMap = new Map();
 
-    const addEntries = (items, baseWeight, sourceLabel) => {
+    const addEntries = (items, isNamedTopic, sourceLabel) => {
         items.forEach((rawItem, idx) => {
             const phrase = cleanCandidatePhrase(rawItem);
             if (!phrase) return;
 
             const freq = countOccurrences(lowerText, phrase);
+            const tfWeight = 1 + Math.log(Math.max(1, freq));
             const wordCount = phrase.split(/\s+/).length;
-            const multiWordBonus = wordCount >= 2 ? 1.25 : 0.85;
-            const positionBonus = Math.max(0, 1.5 - idx * 0.1);
-            const score = Number(((baseWeight + freq * 1.4 + positionBonus) * multiWordBonus).toFixed(3));
+            const phraseLengthFactor = 1 + Math.log(wordCount);
+            const posFactor = isNamedTopic ? 1.25 : 1.0;
+            const leadPositionFactor = 1 + 1 / (idx + 2);
+            const stopwordWeight = getStopwordDensityWeight(rawItem);
+
+            const score = Number(
+                (tfWeight * phraseLengthFactor * posFactor * leadPositionFactor * stopwordWeight).toFixed(3)
+            );
 
             const existing = scoredMap.get(phrase);
             if (!existing || score > existing.score) {
@@ -105,8 +147,8 @@ export function rankKeywords(rawText, options = {}) {
         });
     };
 
-    addEntries(topics, 3.0, "topic");
-    addEntries(nouns, 2.0, "noun");
+    addEntries(topics, true, "topic");
+    addEntries(nouns, false, "noun");
 
     return Array.from(scoredMap.values())
         .sort((a, b) => b.score - a.score || a.phrase.localeCompare(b.phrase))
