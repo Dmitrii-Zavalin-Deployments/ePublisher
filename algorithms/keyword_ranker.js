@@ -5,8 +5,38 @@ import { getStopwordDensityWeight } from "../vendor/publisher_lexicon/topic_keyw
 console.log("[Module Loaded] ePublisher algorithms/keyword_ranker.js | Functions: computeTermFrequencies, rankKeywords, extractTopPhrases");
 
 const URL_REGEX = /https?:\/\/[^\s<>"')\]]+/gi;
+const MARKDOWN_LINK_REGEX = /\[[^\]]*\]\([^)]*\)/g;
 const HASHTAG_REGEX = /#[A-Za-z0-9_]+/g;
 const EMOJI_AND_SYMBOL_REGEX = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}]/gu;
+
+function buildCaseMap(rawText) {
+    const caseMap = new Map();
+    const text = typeof rawText === "string" ? rawText : String(rawText ?? "");
+    const withoutUrls = text.replace(MARKDOWN_LINK_REGEX, " ").replace(URL_REGEX, " ");
+    const tokens = withoutUrls.match(/[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*/g) || [];
+
+    for (const tok of tokens) {
+        if (!/[A-Z]/.test(tok)) continue;
+        const key = tok.toLowerCase();
+        const existing = caseMap.get(key);
+        if (!existing) {
+            caseMap.set(key, tok);
+        } else if (existing === existing.toUpperCase() && tok !== tok.toUpperCase()) {
+            caseMap.set(key, tok);
+        }
+    }
+
+    return caseMap;
+}
+
+function restorePhraseCase(phrase, caseMap) {
+    if (!phrase || !caseMap || caseMap.size === 0) return phrase;
+    return phrase
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((word) => caseMap.get(word.toLowerCase()) || word)
+        .join(" ");
+}
 
 function cleanCandidatePhrase(rawPhrase) {
     if (typeof rawPhrase !== "string" && typeof rawPhrase !== "number") {
@@ -14,6 +44,7 @@ function cleanCandidatePhrase(rawPhrase) {
     }
 
     const cleaned = String(rawPhrase)
+        .replace(MARKDOWN_LINK_REGEX, " ")
         .replace(URL_REGEX, " ")
         .replace(HASHTAG_REGEX, " ")
         .replace(EMOJI_AND_SYMBOL_REGEX, " ")
@@ -28,12 +59,12 @@ function cleanCandidatePhrase(rawPhrase) {
     const words = cleaned
         .split(/\s+/)
         .map((w) => w.replace(/^-+|-+$/g, ""))
-        .filter((w) => w.length > 1 && !/^\d+$/.test(w));
+        .filter((w) => w.length > 1 || /^\d+$/.test(w));
 
     if (words.length === 0) return "";
 
     const filtered = removeStopwords(words, eng).filter(
-        (w) => w.length > 1 && !/^\d+$/.test(w)
+        (w) => (w.length > 1 || /^\d+$/.test(w)) && !/^\d+$/.test(w)
     );
 
     if (filtered.length === 0) return "";
@@ -68,6 +99,7 @@ export function computeTermFrequencies(rawText) {
     const freqMap = new Map();
     const text = typeof rawText === "string" ? rawText : String(rawText ?? "");
     const cleanInput = text
+        .replace(MARKDOWN_LINK_REGEX, " ")
         .replace(URL_REGEX, " ")
         .replace(HASHTAG_REGEX, " ")
         .replace(EMOJI_AND_SYMBOL_REGEX, " ")
@@ -100,13 +132,16 @@ export function computeTermFrequencies(rawText) {
  * @param {string} rawText
  * @param {Object} [options]
  * @param {number} [options.limit=8]
+ * @param {boolean} [options.preserveCase=false]
  * @returns {Array<{ phrase: string, score: number, source: string }>}
  */
 export function rankKeywords(rawText, options = {}) {
     const text = typeof rawText === "string" ? rawText : String(rawText ?? "");
     const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : 8;
+    const preserveCase = Boolean(options.preserveCase);
 
     const cleanInput = text
+        .replace(MARKDOWN_LINK_REGEX, " ")
         .replace(URL_REGEX, " ")
         .replace(EMOJI_AND_SYMBOL_REGEX, " ")
         .replace(/\s+/g, " ")
@@ -116,6 +151,7 @@ export function rankKeywords(rawText, options = {}) {
         return [];
     }
 
+    const caseMap = preserveCase ? buildCaseMap(cleanInput) : null;
     const doc = nlp(cleanInput);
     const topics = Array.isArray(doc.topics().out("array")) ? doc.topics().out("array") : [];
     const nouns = Array.isArray(doc.nouns().out("array")) ? doc.nouns().out("array") : [];
@@ -140,10 +176,11 @@ export function rankKeywords(rawText, options = {}) {
                 (tfWeight * phraseLengthFactor * posFactor * leadPositionFactor * stopwordWeight).toFixed(3)
             );
 
+            const finalPhrase = preserveCase ? restorePhraseCase(phrase, caseMap) : phrase;
             const existing = scoredMap.get(phrase);
             if (!existing || score > existing.score) {
                 scoredMap.set(phrase, {
-                    phrase,
+                    phrase: finalPhrase,
                     score,
                     source: sourceLabel
                 });
