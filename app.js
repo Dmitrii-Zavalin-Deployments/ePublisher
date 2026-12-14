@@ -31,7 +31,7 @@ async function autoBootSequence() {
     // Step 1: Purge browser storage & caches
     await purgeStorageOnly();
 
-    // Step 2: Boot local WebGPU Engine (Qwen2-0.5B)
+    // Step 2: Boot deterministic composition engine
     await bootManagerEngine();
 }
 
