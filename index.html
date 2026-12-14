@@ -3,23 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="ePublisher — Autonomous AI Agent (Junior Copywriter) and deterministic post composition workflow powered by local WebGPU Qwen2-0.5B for Dmitrii Zavalin’s Aerospace & IT Projects.">
+    <meta name="description" content="ePublisher — Autonomous AI Agent (Junior Copywriter) and deterministic plain-text post composition workflow powered by local compromise, stopword, and regex NLP pipelines for Dmitrii Zavalin’s Aerospace & IT Projects.">
     <title>ePublisher — Agent Personnel Specification</title>
     <link rel="stylesheet" href="style.css">
     <!-- Optional Markdown renderer (falls back to safe text formatting in chat.js if offline/blocked) -->
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <style>
-        #llm-tuners-wrapper.tuners-locked-by-module {
-            opacity: 0.52;
-            border: 1px dashed #94a3b8;
-            border-radius: 8px;
-            padding: 10px 12px;
-            margin-bottom: 12px;
-            background: rgba(148, 163, 184, 0.08);
-            pointer-events: none;
-            user-select: none;
-        }
-    </style>
 </head>
 <body>
     <div class="wrapper">
@@ -61,7 +49,7 @@
                                 Job Duties
                             </td>
                             <td style="padding: 8px 0; color: #1e293b; text-align: left; background: transparent;">
-                                Deterministic JavaScript post composer; extracts topic keywords and hashtags locally via <code>vendor/</code> NLP modules, drafts scannable social/forum copy with Qwen2-0.5B for KDP books, listings, tools, and articles, and formats ready-to-copy posts with trailing links
+                                Deterministic JavaScript post composer; extracts high-signal topic phrases locally via vendored <code>compromise</code> and <code>stopword</code> NLP modules, extracts URLs via regex, preserves input casing, and formats plain-text, scannable posts with trailing links
                             </td>
                         </tr>
                         <tr>
@@ -69,7 +57,7 @@
                                 Security Level
                             </td>
                             <td style="padding: 8px 0 4px 0; color: #1e293b; text-align: left; background: transparent;">
-                                <strong style="color: #0b3d75;">High</strong>: Operates 100% locally in browser via WebGPU; zero external API calls, no data sharing
+                                <strong style="color: #0b3d75;">High</strong>: Operates 100% locally in browser on desktop and mobile devices; zero external API calls, no data sharing
                             </td>
                         </tr>
                     </tbody>
@@ -89,12 +77,12 @@
                     </div>
                     
                     <div id="chat-history">
-                        <div class="chat-msg chat-rob"><b>ePublisher:</b> Initializing local publishing engine... Please wait.</div>
+                        <div class="chat-msg chat-rob"><b>ePublisher:</b> Initializing deterministic plain-text composer... Please wait.</div>
                     </div>
 
                     <!-- INPUT SECTION -->
                     <div style="margin-top: 16px; display: flex; gap: 10px; align-items: stretch;">
-                        <textarea id="chat-input" rows="3" placeholder="Initializing engine..." disabled onkeydown="handleChatKeydown(event)"></textarea>
+                        <textarea id="chat-input" rows="3" placeholder="Initializing composer..." disabled onkeydown="handleChatKeydown(event)"></textarea>
                         
                         <div style="display: flex; flex-direction: column; gap: 8px; width: 180px;">
                             <button id="send-btn" class="btn" style="flex: 1;" onclick="sendChatMessage()" disabled>Compose Post ▶️</button>
@@ -104,7 +92,7 @@
                 </div>
             </div>
 
-            <!-- RIGHT COLUMN: Algorithm Module, Tuners & Terminal Monitor -->
+            <!-- RIGHT COLUMN: Algorithm Module & Terminal Monitor -->
             <div class="right-column">
                 <!-- Algorithm Cartridge Panel -->
                 <div class="card">
@@ -117,189 +105,14 @@
                     </div>
                 </div>
 
-                <!-- Engine Tuners Control Panel -->
-                <div class="card" id="tuners-card">
-                    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
-                        <h2 style="margin: 0;">🎛️ Engine Tuners</h2>
-                        <button id="reset-defaults-btn" class="btn btn-secondary" style="font-size: 0.75em; padding: 3px 8px;" onclick="resetEngineTuners()">Reset Defaults</button>
-                    </div>
-
-                    <div id="llm-tuners-wrapper">
-                        <!-- Tuner 1: Default Sampling Temperature -->
-                        <div class="tuner-group">
-                            <div class="tuner-label-row">
-                                <span>🎨 Default Temperature: <strong id="val-temp">0.00</strong></span>
-                            </div>
-                            <input type="range" id="slider-temp" min="0.0" max="1.0" step="0.05" value="0.0" class="tuner-slider" oninput="document.getElementById('val-temp').innerText = parseFloat(this.value).toFixed(2)">
-                            
-                            <div style="margin-top: 8px; font-size: 0.85em; color: #888;">
-                                <label style="cursor: pointer; display: flex; align-items: center; gap: 6px;">
-                                    <input type="checkbox" id="toggle-extreme-temp" onchange="toggleTempLimit(this)">
-                                    <span>⚡ Unlock Extreme Temperature (up to 5.00 — chaos / stochastic testing)</span>
-                                </label>
-                            </div>
-
-                            <div class="tuner-desc" id="temp-desc" style="margin-top: 6px;">
-                                Default sampling entropy for neural subroutines (0.00 recommended for deterministic phrasing; JS modules may override per step).
-                            </div>
-                        </div>
-
-                        <!-- Tuner 2: Max Response Tokens -->
-                        <div class="tuner-group" style="margin-bottom: 0;">
-                            <div class="tuner-label-row">
-                                <span>📏 Max Subroutine Tokens: <strong id="val-tokens">256</strong></span>
-                            </div>
-                            <input type="range" id="slider-tokens" min="1" max="2048" step="32" value="256" class="tuner-slider" oninput="document.getElementById('val-tokens').innerText = this.value">
-                            
-                            <div style="margin-top: 8px; font-size: 0.85em; color: #888;">
-                                <label style="cursor: pointer; display: flex; align-items: center; gap: 6px;">
-                                    <input type="checkbox" id="toggle-extreme-tokens" onchange="toggleTokenLimit(this)">
-                                    <span>⚡ Unlock Extreme Tokens (0 to 32,768 tokens — native Qwen2 architectural max)</span>
-                                </label>
-                            </div>
-
-                            <div class="tuner-desc" id="tokens-desc" style="margin-top: 6px;">
-                                Caps token length per neural subroutine call (Standard range: 1 to 2048 tokens).
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Tuner 3: JS Override Lock -->
-                    <div class="tuner-group" style="margin-bottom: 0; padding-top: 12px; border-top: 1px solid rgba(0,0,0,0.08);">
-                        <div style="font-size: 0.9em;">
-                            <label style="cursor: pointer; display: flex; align-items: flex-start; gap: 8px;">
-                                <input type="checkbox" id="toggle-strict-js-tuners" checked onchange="syncLogicOverridesUI()" style="margin-top: 3px;">
-                                <span style="color: #0b3d75; font-weight: 600;">🔒 Allow Logic Module Overrides: Permit active JS module to set step-level temperature and token limits automatically.</span>
-                            </label>
-                        </div>
-                    </div>
-                </div>
-
                 <!-- Terminal Output Monitor -->
                 <div class="card" id="terminal-card">
                     <h2>📡 System Terminal</h2>
-                    <div id="log-terminal">System Ready. Initializing ePublisher sequence...</div>
+                    <div id="log-terminal">System Ready. Initializing ePublisher deterministic sequence...</div>
                 </div>
             </div>
         </div>
     </div>
-
-    <!-- Script Controllers -->
-    <script>
-    function syncLogicOverridesUI() {
-        const overridesCheckbox = document.getElementById('toggle-strict-js-tuners');
-        const wrapper = document.getElementById('llm-tuners-wrapper');
-        if (!overridesCheckbox || !wrapper) return;
-
-        const locked = Boolean(overridesCheckbox.checked);
-        wrapper.classList.toggle('tuners-locked-by-module', locked);
-
-        const controls = wrapper.querySelectorAll('input, button, select');
-        controls.forEach((el) => {
-            el.disabled = locked;
-        });
-    }
-
-    function toggleTempLimit(checkbox) {
-        const slider = document.getElementById('slider-temp');
-        const valDisplay = document.getElementById('val-temp');
-        const descDisplay = document.getElementById('temp-desc');
-        if (!slider) return;
-
-        if (checkbox.checked) {
-            slider.max = "5.0";
-            slider.step = "0.1";
-            if (descDisplay) {
-                descDisplay.innerText = "⚡ Extreme Mode Active (0.0 to 5.0): High entropy mode. Values above 2.0 generate stochastic noise and gibberish.";
-            }
-        } else {
-            slider.max = "1.0";
-            slider.step = "0.05";
-            if (descDisplay) {
-                descDisplay.innerText = "Default sampling entropy for neural subroutines (0.00 recommended for deterministic phrasing; JS modules may override per step).";
-            }
-
-            if (parseFloat(slider.value) > 1.0) {
-                slider.value = "1.0";
-                if (valDisplay) valDisplay.innerText = "1.00";
-            }
-        }
-    }
-
-    function toggleTokenLimit(checkbox) {
-        const slider = document.getElementById('slider-tokens');
-        const valDisplay = document.getElementById('val-tokens');
-        const descDisplay = document.getElementById('tokens-desc');
-        if (!slider) return;
-
-        if (checkbox.checked) {
-            slider.min = "0";
-            slider.max = "32768";
-            slider.step = "64";
-            if (descDisplay) {
-                descDisplay.innerText = "⚡ Extreme Mode Active (0 to 32,768 tokens): Native Qwen2 capacity. High VRAM required for large outputs.";
-            }
-        } else {
-            slider.min = "1";
-            slider.max = "2048";
-            slider.step = "32";
-            if (descDisplay) {
-                descDisplay.innerText = "Caps token length per neural subroutine call (Standard range: 1 to 2048 tokens).";
-            }
-
-            const currentVal = parseInt(slider.value, 10);
-            if (currentVal > 2048) {
-                slider.value = "2048";
-                if (valDisplay) valDisplay.innerText = "2048";
-            } else if (currentVal < 1) {
-                slider.value = "1";
-                if (valDisplay) valDisplay.innerText = "1";
-            }
-        }
-    }
-
-    function resetEngineTuners() {
-        const extTemp = document.getElementById('toggle-extreme-temp');
-        const extTokens = document.getElementById('toggle-extreme-tokens');
-        const overrides = document.getElementById('toggle-strict-js-tuners');
-        const sliderTemp = document.getElementById('slider-temp');
-        const valTemp = document.getElementById('val-temp');
-        const sliderTokens = document.getElementById('slider-tokens');
-        const valTokens = document.getElementById('val-tokens');
-
-        if (extTemp) {
-            extTemp.checked = false;
-            toggleTempLimit(extTemp);
-        }
-        if (extTokens) {
-            extTokens.checked = false;
-            toggleTokenLimit(extTokens);
-        }
-        if (overrides) {
-            overrides.checked = true;
-        }
-        if (sliderTemp) {
-            sliderTemp.value = "0.0";
-        }
-        if (valTemp) {
-            valTemp.innerText = "0.00";
-        }
-        if (sliderTokens) {
-            sliderTokens.value = "256";
-        }
-        if (valTokens) {
-            valTokens.innerText = "256";
-        }
-
-        syncLogicOverridesUI();
-    }
-
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', syncLogicOverridesUI);
-    } else {
-        syncLogicOverridesUI();
-    }
-    </script>
 
     <!-- Load main JavaScript module -->
     <script type="module" src="app.js"></script>

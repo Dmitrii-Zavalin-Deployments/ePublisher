@@ -1,18 +1,18 @@
 import { extractLinks, buildPlainTextDraft, sanitizePlainTextPost } from "./post_composer.js";
 
-console.log("[Module Loaded] ePublisher algorithms/cartridge_orchestrator.js | Step 1 Zero-Qwen Mode");
+console.log("[Module Loaded] ePublisher algorithms/cartridge_orchestrator.js | Deterministic Plain-Text & Link Pipeline Ready");
 
 export const cartridgeMeta = {
-    id: "epublisher_step1_deterministic_cartridge",
-    name: "ePublisher Step 1 Deterministic Cartridge",
-    version: "0.4.0-step1"
+    id: "epublisher_deterministic_plain_text_cartridge",
+    name: "ePublisher Deterministic Plain-Text & Link Cartridge",
+    version: "1.0.0"
 };
 
 /**
- * Step 1 pipeline (100% deterministic, zero Qwen calls):
- * 1. Extract links via regex ([] if none) and strip links/noise from text.
- * 2. Use compromise + stopword to find top words/phrases and build short plain-text phrases.
- * 3. Append extracted links at the end if any exist.
+ * Deterministic plain-text post composition pipeline:
+ * 1. Extract unique HTTP/HTTPS links via regex ([] if none) and strip links/noise from text.
+ * 2. Use compromise + stopword to rank key topics/words, preserve input casing, and assemble scannable plain-text phrases.
+ * 3. Append extracted links cleanly below a blank line if any exist.
  *
  * @param {string} rawInput
  * @param {Object} [context]
@@ -27,17 +27,17 @@ export async function runCartridge(rawInput, context = {}) {
     }
 
     const links = extractLinks(sourceText);
-    log?.(`🔗 [Step 1] Extracted ${links.length} link(s) via regex.`);
+    log?.(`🔗 [Regex] Extracted ${links.length} link(s).`);
 
     const built = buildPlainTextDraft(sourceText, { links });
-    log?.(`🧩 [Step 1] Top phrases: ${built.topPhrases.join(" | ") || "none"}`);
-    log?.(`📊 [Step 1] Top words: ${built.topWords.map((w) => `${w.word}(${w.count})`).join(", ") || "none"}`);
+    log?.(`🧩 [NLP] Top phrases: ${built.topPhrases.join(" | ") || "none"}`);
+    log?.(`📊 [NLP] Top words: ${built.topWords.map((w) => `${w.word}(${w.count})`).join(", ") || "none"}`);
 
     const output = sanitizePlainTextPost(built.draft, {
         links,
         fallbackText: built.draft
     });
 
-    log?.(`✅ [Step 1] Deterministic plain-text output ready (${output.length} chars).`);
+    log?.(`✅ Deterministic plain-text output ready (${output.length} chars).`);
     return output;
 }

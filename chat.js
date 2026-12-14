@@ -1,43 +1,11 @@
 import { logTerm } from "./logger.js";
-import { getEngine, bootManagerEngine, generate } from "./engine.js";
+import { getEngine, bootManagerEngine } from "./engine.js";
 import { recordInput } from "./input_recorder.js";
-import { createSubroutineRunner } from "./subroutine_runner.js";
 import { runCartridge, cartridgeMeta } from "./algorithms/cartridge_orchestrator.js";
 
-console.log("[Module Loaded] ePublisher chat.js | Functions: sendChatMessage, handleChatKeydown, downloadChatAsTxt, getCurrentTuners");
+console.log("[Module Loaded] ePublisher chat.js | Functions: sendChatMessage, handleChatKeydown, downloadChatAsTxt");
 
 let isExecuting = false;
-let subroutineRunner = null;
-
-function getRunner() {
-    if (!subroutineRunner) {
-        subroutineRunner = createSubroutineRunner({
-            generate,
-            getTuners: getCurrentTuners,
-            log: logTerm
-        });
-    }
-    return subroutineRunner;
-}
-
-/**
- * Reads current values from the Engine Tuners panel in index.html.
- */
-export function getCurrentTuners() {
-    const sliderTemp = document.getElementById("slider-temp");
-    const sliderTokens = document.getElementById("slider-tokens");
-    const toggleExtremeTemp = document.getElementById("toggle-extreme-temp");
-    const toggleExtremeTokens = document.getElementById("toggle-extreme-tokens");
-    const toggleOverrides = document.getElementById("toggle-strict-js-tuners");
-
-    return {
-        defaultTemperature: sliderTemp ? parseFloat(sliderTemp.value) : 0.0,
-        maxSubroutineTokens: sliderTokens ? parseInt(sliderTokens.value, 10) : 256,
-        unlockExtremeTemp: Boolean(toggleExtremeTemp && toggleExtremeTemp.checked),
-        unlockExtremeTokens: Boolean(toggleExtremeTokens && toggleExtremeTokens.checked),
-        allowLogicModuleOverrides: toggleOverrides ? Boolean(toggleOverrides.checked) : true
-    };
-}
 
 export function handleChatKeydown(event) {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
@@ -86,19 +54,19 @@ async function copyPostToClipboard(text, buttonEl) {
     logTerm(copied ? "📋 Copied composed post to clipboard." : "⚠️ Clipboard copy fallback failed.");
 }
 
-async function executePublisherRun({ sourceQuery, targetReplyDiv, isRegenerate = false }) {
+async function executePublisherRun({ sourceQuery, targetReplyDiv }) {
     const inputField = document.getElementById("chat-input");
     const sendBtn = document.getElementById("send-btn");
     const history = document.getElementById("chat-history");
 
     let engine = getEngine();
     if (!engine) {
-        logTerm("⚠️ Engine instance not ready. Booting ePublisher WebGPU engine...");
+        logTerm("⚠️ Composer engine not ready. Booting deterministic engine...");
         await bootManagerEngine();
         engine = getEngine();
         if (!engine) {
             targetReplyDiv.style.color = "#a61c1c";
-            targetReplyDiv.innerHTML = `<b>ePublisher:</b> WebGPU engine is unavailable.`;
+            targetReplyDiv.innerHTML = `<b>ePublisher:</b> Deterministic composer engine is unavailable.`;
             if (history) history.scrollTop = history.scrollHeight;
             return;
         }
@@ -111,9 +79,7 @@ async function executePublisherRun({ sourceQuery, targetReplyDiv, isRegenerate =
     const statusDiv = document.createElement("div");
     statusDiv.className = "chat-msg chat-system";
     statusDiv.style.cssText = "color: #64748b; font-style: italic; margin: 4px 0;";
-    statusDiv.innerHTML = isRegenerate
-        ? `🔄 Regenerating post via <code>algorithms/cartridge_orchestrator.js</code>...`
-        : `⚙️ Composing post via <code>algorithms/cartridge_orchestrator.js</code>...`;
+    statusDiv.innerHTML = `⚙️ Composing post via <code>algorithms/cartridge_orchestrator.js</code>...`;
     if (history) {
         history.appendChild(statusDiv);
         history.scrollTop = history.scrollHeight;
@@ -121,16 +87,12 @@ async function executePublisherRun({ sourceQuery, targetReplyDiv, isRegenerate =
 
     try {
         const recordedQuery = recordInput(sourceQuery, {
-            source: isRegenerate ? "regenerate" : "chat",
+            source: "chat",
             cartridge: cartridgeMeta.id
         });
-        const runner = getRunner();
-        const tuners = getCurrentTuners();
 
         const resultText = await runCartridge(recordedQuery, {
-            askQwen: runner.askQwen,
-            log: logTerm,
-            tuners
+            log: logTerm
         });
 
         if (statusDiv.parentNode) {
@@ -138,7 +100,7 @@ async function executePublisherRun({ sourceQuery, targetReplyDiv, isRegenerate =
         }
 
         const finalOutput = String(resultText ?? "").trim();
-        renderPublisherResponse(targetReplyDiv, finalOutput, sourceQuery);
+        renderPublisherResponse(targetReplyDiv, finalOutput);
 
         if (history) {
             if (!targetReplyDiv.parentNode) {
@@ -165,13 +127,13 @@ async function executePublisherRun({ sourceQuery, targetReplyDiv, isRegenerate =
         isExecuting = false;
         if (inputField) {
             inputField.disabled = false;
-            if (!isRegenerate) inputField.focus();
+            inputField.focus();
         }
         if (sendBtn) sendBtn.disabled = false;
     }
 }
 
-function renderPublisherResponse(replyDiv, finalOutput, sourceQuery) {
+function renderPublisherResponse(replyDiv, finalOutput) {
     replyDiv.style.color = "";
     replyDiv.innerHTML = "";
 
@@ -194,22 +156,7 @@ function renderPublisherResponse(replyDiv, finalOutput, sourceQuery) {
     copyBtn.textContent = "Copy Post";
     copyBtn.addEventListener("click", () => copyPostToClipboard(finalOutput, copyBtn));
 
-    const regenBtn = document.createElement("button");
-    regenBtn.type = "button";
-    regenBtn.className = "epublisher-action-btn regen-post-btn";
-    regenBtn.dataset.defaultLabel = "Regenerate";
-    regenBtn.textContent = "Regenerate";
-    regenBtn.addEventListener("click", () => {
-        if (isExecuting) return;
-        executePublisherRun({
-            sourceQuery,
-            targetReplyDiv: replyDiv,
-            isRegenerate: true
-        });
-    });
-
     actionsEl.appendChild(copyBtn);
-    actionsEl.appendChild(regenBtn);
 
     replyDiv.appendChild(headerEl);
     replyDiv.appendChild(postBodyEl);
@@ -237,8 +184,7 @@ export async function sendChatMessage() {
 
     await executePublisherRun({
         sourceQuery: trimmedQuery,
-        targetReplyDiv: replyDiv,
-        isRegenerate: false
+        targetReplyDiv: replyDiv
     });
 }
 
