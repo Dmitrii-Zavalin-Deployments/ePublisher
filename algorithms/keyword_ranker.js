@@ -48,10 +48,14 @@ function cleanCandidatePhrase(rawPhrase) {
 
 function countOccurrences(haystackLower, phraseLower) {
     if (!haystackLower || !phraseLower) return 0;
-    const escaped = phraseLower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(`\\b${escaped}\\b`, "g");
+    const phraseTokens = phraseLower.split(/\s+/).filter(Boolean);
+    if (phraseTokens.length === 0) return 0;
+
+    const escapedTokens = phraseTokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const pattern = escapedTokens.join("\\s+");
+    const regex = new RegExp(`(^|[^a-z0-9])${pattern}(?=[^a-z0-9]|$)`, "gi");
     const matches = haystackLower.match(regex);
-    return matches ? matches.length : 1;
+    return matches ? matches.length : 0;
 }
 
 /**

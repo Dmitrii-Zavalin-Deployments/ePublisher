@@ -1,15 +1,16 @@
 import nlp from "../vendor/compromise/builds/three/compromise-three.mjs";
 import { removeStopwords, eng } from "../vendor/stopword/dist/stopword.esm.mjs";
+import { rankKeywords } from "./keyword_ranker.js";
 
-console.log("[Module Loaded] ePublisher algorithms/post_composer.js | Functions: extractLinks, buildPlainTextDraft, sanitizePlainTextPost, isGrammarEditSafe");
+console.log("[Module Loaded] ePublisher algorithms/post_composer.js | Step 1 Deterministic Composer Ready");
 
 const URL_REGEX = /https?:\/\/[^\s<>"')\]]+/gi;
-const BRACKET_PLACEHOLDER_REGEX = /\[[^\]]*(?:link|url|amazon|ebay|kdp|store|buy|here|video|repo|github)[^\]]*\]/gi;
+const MARKDOWN_LINK_REGEX = /\[[^\]]*\]\([^)]*\)/g;
+const EMPTY_MARKDOWN_PAIR_REGEX = /\[\s*\]\(\s*\)/g;
+const BRACKET_PLACEHOLDER_REGEX = /\[[^\]]*\]/g;
 const HASHTAG_TOKEN_REGEX = /(?:^|\s)#[A-Za-z0-9_]+/g;
-const LIST_PREFIX_REGEX = /^(?:\s*(?:[-*•▪▸►◦]|\d+[.)])\s+)/;
 const EMOJI_AND_DECOR_REGEX = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}]/gu;
 const TRAILING_LINK_LEADIN_REGEX = /\b(?:available\s+(?:now\s+)?(?:at|on|via|from)|check\s+(?:it\s+)?out\s+(?:at|on|via|here)|read\s+more\s+(?:at|on|via|here)|see\s+(?:it\s+)?(?:at|on|via|here)|link(?:\s+is)?(?:\s+at|\s+here)?|url(?:\s+is)?(?:\s+at|\s+here)?)\s*[:\-–—]?\s*$/i;
-const PURE_LINK_STUB_REGEX = /^(?:(?:check\s+(?:it\s+)?out|read\s+more|see\s+(?:more|details)|available|link|url|visit|download|get\s+it)(?:\s+(?:here|now|at|on|via|from))?\s*[:\-–—.]*)+$/i;
 
 function cleanTrailingUrlPunctuation(rawUrl) {
     let url = String(rawUrl ?? "").trim();
@@ -29,8 +30,9 @@ function cleanTrailingUrlPunctuation(rawUrl) {
 }
 
 /**
- * Extracts unique HTTP/HTTPS URLs from raw text via regex.
- * Returns [] when no links are present.
+ * Extracts unique HTTP/HTTPS URLs via regex.
+ * Returns [] when no links exist.
+ *
  * @param {string} rawText
  * @returns {string[]}
  */
@@ -53,268 +55,136 @@ export function extractLinks(rawText) {
                 }
             }
         } catch (_err) {
-            // Ignore malformed URL candidates
+            // Skip invalid URL strings
         }
     }
 
     return links;
 }
 
-function stripUrlsAndDanglingLeadins(text, links = []) {
-    let result = String(text ?? "").replace(URL_REGEX, " ");
+function stripLinksAndNoise(text, links = []) {
+    let cleaned = String(text ?? "")
+        .replace(MARKDOWN_LINK_REGEX, " ")
+        .replace(EMPTY_MARKDOWN_PAIR_REGEX, " ")
+        .replace(URL_REGEX, " ");
+
     for (const url of links) {
-        if (url && result.includes(url)) {
-            result = result.split(url).join(" ");
+        if (url && cleaned.includes(url)) {
+            cleaned = cleaned.split(url).join(" ");
         }
     }
 
-    // Clean up sentences/clauses where a trailing URL was preceded by "at:", "on:", "available at:", etc.
-    result = result
-        .replace(/([.!?])\s*(?:at|on|via|from)\s*[:\-–—]?\s*(?=[.!?]|$)/gi, "$1 ")
-        .replace(/\s+([.,!?;:])/g, "$1")
-        .replace(/\s+/g, " ")
-        .trim();
-
-    return result;
-}
-
-function normalizeSentence(sentence) {
-    let s = String(sentence ?? "")
+    cleaned = cleaned
+        .replace(EMPTY_MARKDOWN_PAIR_REGEX, " ")
         .replace(BRACKET_PLACEHOLDER_REGEX, " ")
         .replace(HASHTAG_TOKEN_REGEX, " ")
         .replace(EMOJI_AND_DECOR_REGEX, " ")
         .replace(/[`*_~|]/g, " ")
+        .replace(TRAILING_LINK_LEADIN_REGEX, "")
+        .replace(/\s+([.,!?;:])/g, "$1")
         .replace(/\s+/g, " ")
         .trim();
 
-    s = s.replace(/^(?:draft|post|rewrite|proofread|output)\s*:\s*/i, "").trim();
-    s = s.replace(/^["'“”‘’]+|["'“”‘’]+$/g, "").trim();
-    s = s.replace(TRAILING_LINK_LEADIN_REGEX, "").trim();
-    s = s.replace(/[,:;–—-]+$/g, "").trim();
-
-    if (!s || PURE_LINK_STUB_REGEX.test(s)) {
-        return "";
-    }
-
-    if (!/[.!?]$/.test(s)) {
-        s += ".";
-    }
-    return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-function tokenizeMeaningful(text) {
-    const doc = nlp(String(text ?? ""));
-    const rawTerms = Array.isArray(doc.terms().out("array")) ? doc.terms().out("array") : [];
-    const normalized = rawTerms
-        .map((t) => String(t ?? "").toLowerCase().replace(/[^a-z0-9.+#-]/g, "").replace(/^[.+-]+|[.+-]+$/g, ""))
-        .filter((w) => w.length > 1 || /^\d+$/.test(w));
-
-    return removeStopwords(normalized, eng).filter((w) => w.length > 1 || /^\d+$/.test(w));
-}
-
-function scoreAndSelectSentences(cleanProse, maxSentences = 4, maxChars = 460) {
-    const doc = nlp(cleanProse);
-    const rawSentences = doc.sentences().out("array");
-    const splitList = Array.isArray(rawSentences) && rawSentences.length > 0
-        ? rawSentences
-        : cleanProse.split(/(?<=[.!?])\s+/);
-
-    const normalizedSentences = splitList
-        .map(normalizeSentence)
-        .filter(Boolean);
-
-    if (normalizedSentences.length === 0) {
-        const fallback = normalizeSentence(cleanProse);
-        return fallback ? [fallback] : [];
-    }
-
-    if (normalizedSentences.length <= maxSentences && normalizedSentences.join(" ").length <= maxChars) {
-        return normalizedSentences;
-    }
-
-    const termFreq = new Map();
-    const sentenceTokens = normalizedSentences.map((s) => {
-        const tokens = tokenizeMeaningful(s);
-        const nounCount = nlp(s).nouns().length;
-        for (const tok of tokens) {
-            termFreq.set(tok, (termFreq.get(tok) || 0) + 1);
-        }
-        return { tokens, nounCount };
-    });
-
-    const scored = normalizedSentences.map((sentence, index) => {
-        const { tokens, nounCount } = sentenceTokens[index];
-        const uniqueTokens = Array.from(new Set(tokens));
-        const freqScore = uniqueTokens.reduce((acc, tok) => acc + (termFreq.get(tok) || 1), 0);
-        const density = tokens.length > 0 ? freqScore / Math.sqrt(tokens.length) : 0;
-        const firstSentenceBoost = index === 0 ? 1.5 : 0;
-        const nounBoost = nounCount * 0.4;
-        const score = density + firstSentenceBoost + nounBoost;
-        return { sentence, index, score };
-    });
-
-    const picked = scored
-        .sort((a, b) => b.score - a.score || a.index - b.index)
-        .slice(0, maxSentences)
-        .sort((a, b) => a.index - b.index);
-
-    const selected = [];
-    let currentLen = 0;
-    for (const item of picked) {
-        const nextLen = currentLen === 0 ? item.sentence.length : currentLen + 1 + item.sentence.length;
-        if (selected.length > 0 && nextLen > maxChars) {
-            break;
-        }
-        selected.push(item.sentence);
-        currentLen = nextLen;
-    }
-
-    return selected.length > 0 ? selected : [normalizedSentences[0]];
+    return cleaned;
 }
 
 /**
- * Builds a complete plain-text post BEFORE Qwen runs.
- * Uses regex for links ([] when none), compromise + stopword for universal
- * sentence scoring in original order, and appends links at the bottom when present.
+ * Extracts the most-used non-stopword words from text using compromise + stopword.
+ *
+ * @param {string} cleanProse
+ * @param {number} [limit=8]
+ * @returns {Array<{ word: string, count: number }>}
+ */
+export function getMostUsedWords(cleanProse, limit = 8) {
+    const doc = nlp(String(cleanProse ?? ""));
+    const rawTerms = Array.isArray(doc.terms().out("array")) ? doc.terms().out("array") : [];
+
+    const tokens = rawTerms
+        .map((t) => String(t ?? "").toLowerCase().replace(/[^a-z0-9-]/g, "").replace(/^-+|-+$/g, ""))
+        .filter((w) => w.length > 1 || /^\d+$/.test(w));
+
+    const meaningful = removeStopwords(tokens, eng).filter(
+        (w) => (w.length > 1 || /^\d+$/.test(w)) && !/^\d+$/.test(w)
+    );
+
+    const counts = new Map();
+    for (const word of meaningful) {
+        counts.set(word, (counts.get(word) || 0) + 1);
+    }
+
+    return Array.from(counts.entries())
+        .map(([word, count]) => ({ word, count }))
+        .sort((a, b) => b.count - a.count || a.word.localeCompare(b.word))
+        .slice(0, limit);
+}
+
+/**
+ * Builds short plain-text phrases from ranked topics/nouns and most-used words,
+ * and appends any extracted regex links at the end.
  *
  * @param {string} rawInput
  * @param {Object} [options]
- * @returns {{ draft: string, plainDraft: string, links: string[], semantics: Object }}
+ * @returns {{ draft: string, plainDraft: string, links: string[], topPhrases: string[], topWords: Array<{ word: string, count: number }> }}
  */
 export function buildPlainTextDraft(rawInput, options = {}) {
     const source = typeof rawInput === "string" ? rawInput : String(rawInput ?? "");
     const links = Array.isArray(options.links) ? options.links : extractLinks(source);
-    const semantics = options.semantics && typeof options.semantics === "object" ? options.semantics : {};
+    const cleanProse = stripLinksAndNoise(source, links);
 
-    const proseWithoutUrls = stripUrlsAndDanglingLeadins(source, links)
-        .replace(BRACKET_PLACEHOLDER_REGEX, " ")
-        .replace(HASHTAG_TOKEN_REGEX, " ")
-        .replace(EMOJI_AND_DECOR_REGEX, " ");
+    const topPhrases = rankKeywords(cleanProse, { limit: 6 }).map((item) => item.phrase);
+    const topWords = getMostUsedWords(cleanProse, 8);
 
-    const selectedSentences = scoreAndSelectSentences(proseWithoutUrls, 4, 460);
-    const plainDraft = selectedSentences.join(" ").trim();
-    const combinedDraft = links.length > 0 && plainDraft
+    // Build short, clean phrases: prefer multi-word ranked phrases first, then pair frequent words
+    const shortPhrases = [];
+    for (const phrase of topPhrases) {
+        if (shortPhrases.length >= 4) break;
+        const cleanPhrase = phrase.replace(/[,:;]+/g, "").trim();
+        if (cleanPhrase && !shortPhrases.some((p) => p.includes(cleanPhrase) || cleanPhrase.includes(p))) {
+            shortPhrases.push(cleanPhrase);
+        }
+    }
+
+    if (shortPhrases.length < 3 && topWords.length >= 2) {
+        for (let i = 0; i < topWords.length - 1 && shortPhrases.length < 4; i += 2) {
+            const pair = `${topWords[i].word} ${topWords[i + 1].word}`.trim();
+            if (pair && !shortPhrases.includes(pair)) {
+                shortPhrases.push(pair);
+            }
+        }
+    }
+
+    const plainDraft = shortPhrases.length > 0
+        ? `${shortPhrases.join(". ")}.`
+        : topWords.map((w) => w.word).join(", ");
+
+    const draft = links.length > 0 && plainDraft
         ? `${plainDraft}\n\n${links.join("\n")}`
         : (plainDraft || links.join("\n"));
 
     return {
-        draft: sanitizePlainTextPost(combinedDraft, { links, fallbackText: combinedDraft }),
+        draft,
         plainDraft,
         links,
-        semantics
+        topPhrases,
+        topWords
     };
 }
 
-function isMetaCommentaryLine(line) {
-    const trimmed = String(line ?? "").trim();
-    if (!trimmed) return false;
-    return /^(?:here is|here's|polished version|revised version|improved version|proofread version|grammar check|this post|note:|summary:|output:|draft:|rewrite:)/i.test(trimmed);
-}
-
-/**
- * Validates that a grammar-proofread candidate stayed faithful to the pre-Qwen prose
- * (did not rewrite/expand dramatically, drop numbers/key tokens, or add meta-talk).
- *
- * @param {string} originalProse
- * @param {string} candidateProse
- * @returns {boolean}
- */
-export function isGrammarEditSafe(originalProse, candidateProse) {
-    const orig = String(originalProse ?? "").trim();
-    const cand = String(candidateProse ?? "").trim();
-    if (!orig || !cand) return false;
-
-    if (/^(?:here is|here's|sure,|certainly,|i have|i've|as an ai|this post|no changes needed)/i.test(cand)) {
-        return false;
-    }
-
-    const lenRatio = cand.length / orig.length;
-    if (lenRatio < 0.65 || lenRatio > 1.35) {
-        return false;
-    }
-
-    const origNumbers = orig.match(/\b\d+(?:[.,]\d+)?\b/g) || [];
-    for (const num of origNumbers) {
-        if (!cand.includes(num)) {
-            return false;
-        }
-    }
-
-    const origTokens = new Set(tokenizeMeaningful(orig));
-    const candTokens = new Set(tokenizeMeaningful(cand));
-    if (origTokens.size > 0) {
-        let overlap = 0;
-        for (const tok of origTokens) {
-            if (candTokens.has(tok)) overlap++;
-        }
-        const retention = overlap / origTokens.size;
-        if (retention < 0.72) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-/**
- * Enforces plain-text output (no emojis, symbols, lists, hashtags, bracket placeholders,
- * or meta-commentary) while preserving exact extracted links at the bottom if any.
- *
- * @param {string} candidateText
- * @param {Object} [options]
- * @param {string[]} [options.links]
- * @param {string} [options.fallbackText]
- * @returns {string}
- */
 export function sanitizePlainTextPost(candidateText, options = {}) {
     const links = Array.isArray(options.links)
         ? options.links
         : extractLinks(options.fallbackText || candidateText);
     const fallback = typeof options.fallbackText === "string" ? options.fallbackText : "";
 
-    let raw = String(candidateText ?? "").trim();
-    if (!raw && fallback) {
-        raw = fallback.trim();
-    }
-
-    raw = stripUrlsAndDanglingLeadins(raw, links);
-    raw = raw.replace(BRACKET_PLACEHOLDER_REGEX, " ");
-    raw = raw.replace(HASHTAG_TOKEN_REGEX, " ");
-    raw = raw.replace(EMOJI_AND_DECOR_REGEX, " ");
-
-    const lines = raw
-        .split(/\r?\n/)
-        .map((line) => line.replace(LIST_PREFIX_REGEX, "").trim())
-        .map((line) => line.replace(/^[#>*`~-]+|[#>*`~-]+$/g, "").trim())
-        .filter((line) => line && !isMetaCommentaryLine(line));
-
-    let cleanedBody = lines.join(" ").replace(/\s+/g, " ").trim();
-    cleanedBody = cleanedBody
-        .replace(/^(?:draft|post|rewrite|proofread|output)\s*:\s*/i, "")
-        .replace(/^["'“”‘’]+|["'“”‘’]+$/g, "")
-        .replace(TRAILING_LINK_LEADIN_REGEX, "")
-        .replace(/[,:;–—-]+$/g, "")
-        .trim();
-
-    if ((!cleanedBody || PURE_LINK_STUB_REGEX.test(cleanedBody)) && fallback) {
-        const fallbackBody = stripUrlsAndDanglingLeadins(fallback, links)
-            .replace(BRACKET_PLACEHOLDER_REGEX, " ")
-            .replace(HASHTAG_TOKEN_REGEX, " ")
-            .replace(EMOJI_AND_DECOR_REGEX, " ")
-            .replace(TRAILING_LINK_LEADIN_REGEX, "")
-            .replace(/[,:;–—-]+$/g, "")
-            .replace(/\s+/g, " ")
-            .trim();
-        cleanedBody = fallbackBody;
-    }
-
-    if (cleanedBody && !/[.!?]$/.test(cleanedBody)) {
-        cleanedBody += ".";
-    }
+    const body = stripLinksAndNoise(candidateText || fallback, links);
+    const finalBody = body && !/[.!?]$/.test(body) ? `${body}.` : body;
 
     if (links.length > 0) {
-        return cleanedBody ? `${cleanedBody}\n\n${links.join("\n")}` : links.join("\n");
+        return finalBody ? `${finalBody}\n\n${links.join("\n")}` : links.join("\n");
     }
+    return finalBody;
+}
 
-    return cleanedBody;
+export function isGrammarEditSafe() {
+    return false;
 }
