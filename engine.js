@@ -22,7 +22,7 @@ export async function bootManagerEngine() {
     logTerm("🚀 [engine.js -> bootManagerEngine] Deterministic composition engine boot sequence initiated...");
 
     if (history) {
-        history.innerHTML = `<div class="chat-msg chat-rob"><b>ePublisher:</b> Initializing deterministic plain-text composer... Please wait.</div>`;
+        history.innerHTML = `<div class="chat-msg chat-epublisher"><b>ePublisher:</b> Initializing deterministic plain-text composer... Please wait.</div>`;
         history.scrollTop = history.scrollHeight;
     }
 
@@ -30,7 +30,7 @@ export async function bootManagerEngine() {
         engineReady = true;
 
         if (history) {
-            history.innerHTML = `<div class="chat-msg chat-rob"><b>ePublisher:</b> Deterministic plain-text composer is ready. Paste text or product details + link to compose a scannable post.</div>`;
+            history.innerHTML = `<div class="chat-msg chat-epublisher"><b>ePublisher:</b> Deterministic plain-text composer is ready. Paste text or product details + link to compose a scannable post.</div>`;
             history.scrollTop = history.scrollHeight;
         }
 
@@ -52,7 +52,7 @@ export async function bootManagerEngine() {
         engineReady = false;
         logTerm(`🔴 CRITICAL Engine Error: ${err.message}`);
         if (history) {
-            history.innerHTML += `<div class="chat-msg chat-rob" style="color: #a61c1c;"><b>ePublisher:</b> Engine Error: ${err.message}.</div>`;
+            history.innerHTML += `<div class="chat-msg chat-epublisher" style="color: #a61c1c;"><b>ePublisher:</b> Engine Error: ${err.message}.</div>`;
             history.scrollTop = history.scrollHeight;
         }
         if (statusBadge) {

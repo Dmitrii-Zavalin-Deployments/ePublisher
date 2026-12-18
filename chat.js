@@ -180,7 +180,7 @@ export async function sendChatMessage() {
     history.scrollTop = history.scrollHeight;
 
     const replyDiv = document.createElement("div");
-    replyDiv.className = "chat-msg chat-rob";
+    replyDiv.className = "chat-msg chat-epublisher";
 
     await executePublisherRun({
         sourceQuery: trimmedQuery,

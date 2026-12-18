@@ -332,7 +332,7 @@ textarea#chat-input:disabled {
     border-bottom-right-radius: 2px;
 }
 
-.chat-rob { 
+.chat-epublisher { 
     background: #ffffff; 
     border: 1px solid var(--border-color); 
     align-self: flex-start; 
@@ -379,7 +379,7 @@ textarea#chat-input:disabled {
     background: var(--primary-hover);
 }
 
-/* Code Blocks & Formatting inside Rob's replies */
+/* Code Blocks & Formatting inside ePublisher's replies */
 .chat-msg pre {
     background: #0d1117;
     color: #e6edf3;
