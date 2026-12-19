@@ -2,7 +2,7 @@
 
 **ePublisher** is a lightweight, client-side deterministic post composition agent and workflow tool built with JavaScript, `compromise`, `stopword`, and regular expressions. Instead of relying on cloud APIs, external inference servers, or local LLM/WebGPU models, it extracts high-signal phrases, preserves user casing, formats scannable plain-text posts, and places extracted links cleanly below a blank line—running reliably across both desktop and mobile devices.
 
-🚀 **Repository:** [https://github.com/Dmitrii-Zavalin-Deployments/ePublisher](https://github.com/Dmitrii-Zavalin-Deployments/ePublisher)
+🚀 **Live Deployment:** [https://dmitrii-zavalin-deployments.github.io/ePublisher](https://dmitrii-zavalin-deployments.github.io/ePublisher/)
 
 ---
 
